@@ -1,0 +1,302 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import vm from 'node:vm'
+
+function fixture(env={}){
+  const files=env.files??=new Map(), storage=env.storage??=new Map()
+  const sandbox={localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},AbortSignal,crypto,setTimeout,clearTimeout,
+    window:{__ModuleLoader__:{load:plugin=>plugin.factory(()=>({}))}},
+    async fetch(url,options){
+      const {action,path,text}=JSON.parse(options.body)
+      if(action==='create' && files.has(path)) throw Error('duplicate')
+      if(action==='save' && env.fail)throw Error('offline')
+      if(action==='save')await env.wait
+      if(action!=='read') files.set(path,text)
+      return {ok:true,json:async()=>({text:files.get(path),version:env.version||'v1',workspaceId:env.workspace||'/a'})}
+    }}
+  const source=readFileSync(new URL('./client.js',import.meta.url),'utf8')
+  vm.runInNewContext(source.replace('const editors=new Map()', 'const editors=new Map();globalThis.model=editor("test")'),sandbox)
+  return {m:sandbox.model,files}
+}
+
+import {writingTurn,disclose} from './disclosure.mjs'
+
+test('Markdown and plain text share the host-styled quote action',()=>{
+  const source=readFileSync(new URL('./client.js',import.meta.url),'utf8')
+  assert.equal(source.split('h(QuoteAction,').length-1,2)
+  assert.ok(source.includes("'aria-label':'引用文本'"))
+  assert.ok(source.includes('var(--dsw-alias-button-floating-fill)'))
+  assert.ok(source.includes('var(--dsw-alias-button-floating-hover)'))
+  assert.equal(source.split('disabled:s.busy||s.composing,').length-1,2)
+  assert.ok(source.includes("item('撤销 AI 修改'"))
+  assert.ok(source.includes('white-space:nowrap'))
+  assert.ok(!source.includes("},'引用到对话'"))
+})
+
+const create=text=>({action:'create',path:'父亲.md',text})
+test('close saves before hiding, preserves failed drafts and waits for IME',async()=>{
+  const env={}, {m,files}=fixture(env)
+  await m.run(create('原文'))
+  let hidden=0
+  const hide=async()=>{hidden++;m.close()}
+  m.manual('手改')
+  assert.ok((await m.run({action:'close'},null,m.epoch(),hide)).success)
+  assert.equal(files.get('父亲.md'),'手改')
+  assert.equal(hidden,1)
+  env.fail=true;m.manual('保留草稿')
+  assert.equal((await m.run({action:'close'},null,m.epoch(),hide)).success,false)
+  assert.equal(hidden,1)
+  assert.equal(m.snapshot().text,'保留草稿')
+  env.fail=false;m.set({composing:true})
+  const closing=m.run({action:'close'},null,m.epoch(),hide)
+  await new Promise(r=>setTimeout(r,5));assert.equal(hidden,1)
+  m.manual('输入法完成');m.set({composing:false})
+  assert.ok((await closing).success)
+  assert.equal(files.get('父亲.md'),'输入法完成')
+})
+test('manual file switch cancels queued operations for the old view',async()=>{
+  const {m,files}=fixture()
+  await m.run(create('原文'))
+  const expected=m.epoch(),{documentTarget}=await m.run({action:'state'})
+  await m.open('create','另一篇.md','另一篇')
+  assert.equal((await m.run({action:'replace',target:documentTarget,text:'误写'},null,expected)).success,false)
+  assert.equal((await m.run({action:'close'},null,expected,()=>{throw Error('must not hide')})).success,false)
+  assert.equal(files.get('另一篇.md'),'另一篇')
+  assert.equal(writingTurn('先收起来',true),true)
+})
+test('current human turn only, scoped and withdrawn on topic change',()=>{
+  let claim,registry
+  const tool={name:'writing_editor'},agent={session:{}}
+  disclose({on(_,fn){claim=fn},tools:{include(r){registry=r}}},tool)
+  function send(text,kind='user'){
+    claim({agent,message:{source:{kind},content:[{type:'text',text}]}})
+    assert.deepEqual(registry.getAll({session:{}}),[])
+    return registry.get(tool.name,agent)
+  }
+  assert.equal(send('你好'),undefined)
+  assert.equal(send('写一篇文章','runtime-context'),undefined)
+  assert.equal(send('我想写一篇文章'),tool)
+  assert.equal(send('这里改一下'),tool)
+  assert.equal(send('撤销'),tool)
+  assert.equal(send('结尾平缓一点'),tool)
+  assert.equal(send('对比一下'),tool)
+  assert.equal(send('聊点别的'),undefined)
+  assert.equal(send('你好'),undefined)
+  assert.equal(writingTurn('帮我写一个排序函数'),false)
+  assert.equal(writingTurn('结尾平缓一点'),true)
+  assert.equal(writingTurn('正文更自然一些'),true)
+  assert.equal(writingTurn('只翻译，结尾自然一点',true),false)
+  assert.equal(writingTurn('这个算法的结尾简短一点',true),false)
+})
+
+test('create, locate second phrase, replace, undo, redo, reject expired target',async()=>{
+  const {m,files}=fixture()
+  const original='父亲。\n\n父亲。'
+  assert.ok((await m.run(create(original))).success)
+  assert.equal(files.get('父亲.md'),original)
+  assert.equal((await m.run({action:'find',query:'父亲'})).success,false)
+  const {target}=await m.run({action:'reveal',query:'父亲',occurrence:2})
+  assert.equal(m.snapshot().mark.start,5)
+  assert.equal((await m.run({action:'state'})).target,target)
+  assert.equal((await m.run({action:'read',paragraph:-1})).text,'父亲。')
+  const r=await m.run({action:'reveal',paragraph:2})
+  await m.run({action:'replace',target:r.target,text:'父亲抬起头。'})
+  assert.equal(m.snapshot().text,'父亲。\n\n父亲抬起头。')
+  assert.equal((await m.run({action:'replace',target:r.target,text:'过期'})).success,false)
+  await m.run({action:'undo'})
+  assert.equal(m.snapshot().text,original)
+  await m.run({action:'redo'})
+  assert.equal(files.get('父亲.md'),'父亲。\n\n父亲抬起头。')
+})
+
+test('insert, delete and undo preserve unrelated hand edits',async()=>{
+  const {m}=fixture()
+  const {documentTarget}=await m.run(create('开头'))
+  await m.run({action:'replace',mode:'after',target:documentTarget,text:'结尾'})
+  assert.equal(m.snapshot().text,'开头结尾')
+  m.manual('手改开头结尾')
+  await m.save()
+  await m.run({action:'undo'})
+  assert.equal(m.snapshot().text,'手改开头')
+  await m.run({action:'redo'})
+  assert.equal(m.snapshot().text,'手改开头结尾')
+  const {target}=await m.run({action:'find',query:'结尾'})
+  await m.run({action:'replace',target,text:''})
+  assert.equal(m.snapshot().text,'手改开头')
+  await m.run({action:'undo'})
+  assert.equal(m.snapshot().text,'手改开头结尾')
+})
+
+test('manual overlapping edit, closing and IME invalidate unsafe requests',async()=>{
+  const {m}=fixture()
+  const {documentTarget}=await m.run(create('原稿'))
+  await m.run({action:'replace',target:documentTarget,text:'新稿'})
+  m.manual('人工修改')
+  await m.save()
+  assert.equal((await m.run({action:'undo'})).success,false)
+  const old=m.epoch()
+  m.close()
+  assert.equal((await m.run({action:'reveal',paragraph:1},null,old)).success,false)
+  m.set({composing:true})
+  const waiting=m.run({action:'replace',target:documentTarget,text:'不能写入'})
+  m.set({composing:false})
+  assert.equal((await waiting).success,false)
+  assert.equal(m.snapshot().text,'人工修改')
+})
+
+
+test('read pages stay bounded; find and state neither show the panel nor change the file',async()=>{
+  const {m,files}=fixture()
+  const text='前'.repeat(3100)+'尾'
+  await m.run(create(text))
+  let shows=0
+  const show=()=>shows++
+  const first=await m.run({action:'read'},show)
+  assert.equal(first.next,3000)
+  const last=await m.run({action:'read',offset:first.next},show)
+  assert.equal(first.text+last.text,text)
+  const hit=await m.run({action:'find',query:'尾'},show)
+  assert.equal((await m.run({action:'state'},show)).target,hit.target)
+  assert.equal(shows,0)
+  assert.equal(files.get('父亲.md'),text)
+})
+
+test('render failure reports saved document separately; retry open does not create again',async()=>{
+  const {m,files}=fixture()
+  m.bind({visible:()=>true,reveal:()=>false})
+  const result=await m.run(create('正文'),()=>{})
+  assert.equal(result.saved,true)
+  assert.equal(result.success,false)
+  assert.equal(files.size,1)
+  m.bind({visible:()=>true,reveal:()=>true})
+  assert.ok((await m.run({action:'open',path:'父亲.md'},()=>{})).success)
+  assert.equal(files.get('父亲.md'),'正文')
+})
+
+test('old actions removed, no implicit empty file or append',async()=>{
+  const {m,files}=fixture()
+  for(const action of ['append','fill','blank','create'])
+    assert.equal((await m.run({action,path:'父亲.md'})).success,false)
+  assert.equal(files.size,0)
+  const draft=await m.run(create(''))
+  assert.ok(draft.success)
+  assert.ok((await m.run({action:'replace',target:draft.documentTarget,text:'填入'})).success)
+  assert.equal(files.get('父亲.md'),'填入')
+})
+
+
+test('same-turn selections and hand edits do not cancel a pending rewrite; undo restores actual hand text',async()=>{
+  const {m,files}=fixture()
+  await m.run(create('标题\n旧开头\n后文'))
+  const request=m.epoch()
+  const {target}=await m.run({action:'find',query:'旧开头'})
+  m.select(0,2)
+  m.manual('新标题\n旧开头\n后文')
+  m.manual('新标题\n人工开头\n后文')
+  const result=await m.run({action:'replace',target,text:'AI开头'},null,request)
+  assert.equal(result.success,true,result.error)
+  assert.equal(files.get('父亲.md'),'新标题\nAI开头\n后文')
+  await m.run({action:'undo'})
+  assert.equal(m.snapshot().text,'新标题\n人工开头\n后文')
+  await m.run({action:'redo'})
+  assert.equal(m.snapshot().text,'新标题\nAI开头\n后文')
+})
+
+
+test('whole-document rewrite waits for IME and can undo to latest draft',async()=>{
+  const {m}=fixture()
+  const {documentTarget}=await m.run(create('初稿'))
+  m.set({composing:true})
+  const writing=m.run({action:'replace',target:documentTarget,text:'新稿'})
+  m.manual('初稿和手动输入')
+  m.set({composing:false})
+  assert.ok((await writing).success)
+  assert.equal(m.snapshot().text,'新稿')
+  await m.run({action:'undo'})
+  assert.equal(m.snapshot().text,'初稿和手动输入')
+})
+
+
+test('compact quote keeps full prose in chat and target in the editor',async()=>{
+  const {m}=fixture()
+  const text='电话里就只剩下电，这是后半部分。\n第二行，末尾验证'
+  await m.run(create(text+'\n'+text))
+  let payload,summary
+  const actions={insertQuote(value,info){payload=value;summary=info;return true}}
+  m.quote({selectionStart:text.length+1,selectionEnd:text.length*2+1},actions)
+  assert.equal(payload,text)
+  assert.equal(summary.label,'电话里就只剩下电，这是后半部分。…')
+  assert.equal(summary.title,summary.label)
+  assert.equal(writingTurn('> 电话里就只剩下电\n\n改一下这段'),true)
+  const {target}=await m.run({action:'state'})
+  assert.ok((await m.run({action:'replace',target,text:'新句'})).success)
+  assert.equal(m.snapshot().text,text+'\n新句')
+  m.quote({selectionStart:0,selectionEnd:8},actions)
+  assert.equal(summary.label,'电话里就只剩下电')
+})
+
+async function interrupted(){
+  const env={fail:true}, {m}=fixture(env)
+  await m.run(create('原文'))
+  m.manual('暂存稿')
+  assert.equal(await m.save(),false)
+  assert.equal(env.storage.size,1)
+  return env
+}
+test('quote remains available with unsaved text and preserves save error',async()=>{
+  const env=await interrupted(), {m}=fixture(env)
+  await m.open('read','父亲.md')
+  await m.save()
+  let quoted
+  m.select(0,3)
+  m.quote({selectionStart:0,selectionEnd:3},{insertQuote(text){quoted=text;return true}})
+  assert.equal(quoted,'暂存稿')
+  assert.equal(m.snapshot().status,'offline')
+  assert.equal(m.snapshot().dirty,true)
+  assert.ok((await m.run({action:'state'})).target)
+})
+test('failed save reload and cleanup',async()=>{
+  const env=await interrupted(), {m}=fixture(env)
+  await m.open('read','父亲.md')
+  assert.equal(m.snapshot().text,'暂存稿')
+  env.fail=false
+  assert.ok(await m.save())
+  assert.equal(env.storage.size,0)
+  assert.equal(env.files.get('父亲.md'),'暂存稿')
+})
+test('workspace separation',async()=>{
+  const env=await interrupted()
+  env.workspace='/b'
+  const {m}=fixture(env)
+  await m.open('read','父亲.md')
+  assert.equal(m.snapshot().text,'原文')
+  assert.equal(env.storage.size,1)
+})
+for(const choice of ['copy','discard','restore'])test('version conflict '+choice,async()=>{
+  const env=await interrupted(), {m}=fixture(env)
+  env.version='v2'
+  await m.open('read','父亲.md')
+  assert.equal(m.snapshot().text,'原文')
+  assert.equal(m.snapshot().recoveryConflict.text,'暂存稿')
+  if(choice==='discard')m.discardStash()
+  else assert.ok(await m.recoverStash(choice==='copy'))
+  assert.equal(env.files.get('父亲.md'),'原文')
+  if(choice==='copy')assert.equal(env.files.get(m.snapshot().path),'暂存稿')
+  if(choice==='restore')assert.equal(m.snapshot().text,'暂存稿')
+  assert.equal(env.storage.size,choice==='restore'?1:0)
+})
+test('inflight save keeps newer draft',async()=>{
+  const env={}, {m}=fixture(env)
+  await m.run(create('原文'))
+  m.manual('第一稿')
+  const saving=m.save()
+  m.manual('第二稿')
+  env.version='v2'
+  await saving
+  const draft=JSON.parse([...env.storage.values()][0])
+  assert.equal(draft.text,'第二稿')
+  assert.equal(draft.version,'v2')
+  await m.save()
+  assert.equal(env.storage.size,0)
+})

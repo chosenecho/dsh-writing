@@ -1,0 +1,53 @@
+{
+  "name": "dsh-writing",
+  "version": "0.3.0",
+  "description": "A standalone writing editor plugin for DeepSeek Harness",
+  "repository": "github:ChosenEcho/dsh-writing",
+  "homepage": "https://github.com/ChosenEcho/dsh-writing",
+  "type": "module",
+  "exports": {
+    ".": "./index.mjs",
+    "./client": "./bundle.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.mjs",
+    "client.js",
+    "bundle.js",
+    "cordis.patch.yml",
+    "disclosure.mjs",
+    "files.mjs",
+    "markdown",
+    "README.md",
+    "LICENSE",
+    "THIRD-PARTY-NOTICES.md"
+  ],
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "test": "npm --prefix markdown ci --ignore-scripts && node --test *.test.mjs",
+    "build:editor": "npm --prefix markdown ci --ignore-scripts && npm --prefix markdown run build"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-tools": "^0.3.0-rc.2"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=24",
+    "dsh": ">=0.3.0"
+  },
+  "devDependencies": {
+    "@deepseek-ai/dsh-tools": "^0.3.0-rc.2"
+  }
+}
