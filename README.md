@@ -51,3 +51,7 @@ dsh-writing 是 DeepSeek Harness 的独立写作编辑器。你可以让 AI 起�
 ---
 
 MIT License · 许可证文本见 [LICENSE](LICENSE)。
+
+## 0.3.2
+
+Fix Desktop HTTP requests after the Host validates the application origin and strips Origin and Sec-Fetch-Site. Preserve Host authentication, custom request headers, POST-only access and explicit origin checks. Added HTTP regression coverage. Offline tests passed. Full Desktop UI workflow remains unverified.

@@ -3,6 +3,8 @@ import {randomUUID} from 'node:crypto'
 import {defineTool} from '@deepseek-ai/dsh-tools'
 import {document} from './files.mjs'
 
+// Desktop strips Origin/Fetch-Site after checking its application origin.
+// Retain Host authentication, custom request headers and explicit origin checks.
 export const name = 'dsh-writing'
 export const inject = ['webServer','workspaceFiles','fs','tools','sessions']
 
@@ -37,8 +39,8 @@ export function apply(ctx) {
     async handler(req,res) {
       res.setHeader('Cache-Control','no-store')
       if (req.method!=='POST' || req.headers['x-ka-writing']!=='1' ||
-          req.headers['sec-fetch-site']!=='same-origin' ||
-          !['http://','https://'].some(s=>req.headers.origin===s+req.headers.host)) return res.writeHead(403).end()
+          (req.headers['sec-fetch-site']!==undefined && req.headers['sec-fetch-site']!=='same-origin') ||
+          (req.headers.origin!==undefined && !['http://','https://'].some(s=>req.headers.origin===s+req.headers.host))) return res.writeHead(403).end()
       const send = value=>res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(value))
       try {
         let body=''
