@@ -1,7 +1,7 @@
 {
   "icon": "./icons/icon.png",
   "name": "dsh-writing",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "description": "A standalone writing editor plugin for DeepSeek Harness",
   "repository": "github:ChosenEcho/dsh-writing",
   "homepage": "https://github.com/ChosenEcho/dsh-writing",
@@ -12,6 +12,7 @@
     "./package.json": "./package.json"
   },
   "files": [
+    "icons/icon.png",
     "index.mjs",
     "client.js",
     "bundle.js",
