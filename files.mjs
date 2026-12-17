@@ -1,8 +1,28 @@
 const limit = 1024 * 1024
+const manuscript = /\.(md|txt)$/i
+
+async function listDrafts(fs, root) {
+  const paths = [], signal = AbortSignal.timeout(9000)
+  const folders = [{target:root, prefix:''}]
+  for (const {target,prefix} of folders) {
+    for (const entry of await fs.listDir(target,signal)) {
+      const {name,type,target:child,size} = entry
+      if (name.startsWith('.') || /[\x00-\x1f:\/\\]/.test(name) || !fs.contains(root,child)) continue
+      if (type === 'directory' && name !== 'node_modules') {
+        folders.push({target:child,prefix:prefix+name+'/'})
+      } else if (type === 'file' && manuscript.test(name) && !(size > limit)) {
+        paths.push(prefix+name)
+      }
+    }
+  }
+  return {paths}
+}
 
 export async function document(ctx, {sessionId, action, path, text, version}) {
   const scope = await ctx.workspaceFiles.scopeOf(sessionId)
-  if (!scope || typeof path !== 'string' || !/\.(md|txt)$/i.test(path) ||
+  if (!scope) throw Error('scope')
+  if (action === 'list') return listDrafts(ctx.fs,await ctx.fs.resolve(scope.workspaceRoot))
+  if (typeof path !== 'string' || !manuscript.test(path) ||
       /[\x00-\x1f:]/.test(path.replace(/^[a-z]:[\\/]/i, '/')) ||
       path.split(/[\\/]/).includes('..')) throw Error('path')
   const fs = ctx.fs

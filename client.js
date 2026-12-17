@@ -435,6 +435,27 @@ window.__ModuleLoader__.load({
         s.selected&&h(QuoteAction,{anchor:tip,disabled:s.busy||s.composing,
           onClick:()=>api.current.quote(inputActions)}))
     }
+    function DraftList({model,busy}) {
+      const [paths,setPaths]=useState(null)
+      useEffect(()=>{
+        let active=true
+        model.call('list').then(result=>{
+          if(active) setPaths(result.paths)
+        },()=>{if(active) setPaths(false)})
+        return ()=>{active=false}
+      },[model])
+      if(paths===null) return h('p',{role:'status'},'正在查找文稿…')
+      if(!paths) return h('p',{role:'alert'},'无法列出文稿，请检查工作区和读取权限。')
+      if(!paths.length) return null
+      return h('section',{className:'kw-drafts'},
+        h('h3',null,'工作区文稿'),
+        h('div',null,paths.map(path=>{
+          const split=path.lastIndexOf('/')+1
+          return h('button',{key:path,type:'button',title:path,disabled:busy,
+            onClick:()=>void model.open('read',path)},
+            h('span',null,path.slice(split)),split>0&&h('small',null,path.slice(0,split)))
+        })))
+    }
     function Body({sessionId,inputActions}) {
       const m=editor(sessionId)
       const s=useSyncExternalStore(m.subscribe,m.snapshot)
@@ -534,6 +555,12 @@ window.__ModuleLoader__.load({
 .kw-pane{display:flex;flex-direction:column;height:100%;padding:10px 16px;gap:8px;box-sizing:border-box;overflow:auto;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base)}
 .kw-pane footer{overflow-wrap:anywhere}.kw-pane footer button{padding:5px 10px}
 .kw-start label{display:block;text-align:left;font-size:13px;font-weight:500}
+.kw-drafts{text-align:left;margin-bottom:18px}
+.kw-drafts h3{margin:0 0 6px;font-size:13px;font-weight:500}
+.kw-drafts>div{max-height:180px;overflow:auto}
+.kw-drafts button{display:flex;width:100%;min-height:36px;padding:6px 10px;align-items:center;justify-content:space-between;gap:12px}
+.kw-drafts :is(span,small){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kw-drafts small{max-width:45%;color:var(--dsw-alias-label-secondary);font-size:12px}
 .kw-start input{margin-top:7px;font-size:14px}.kw-start input::placeholder{color:var(--dsw-alias-label-tertiary)}
 .kw-actions{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}
 .kw-pane .kw-actions button{flex:1 1 104px;min-height:38px;border:1px solid var(--dsw-alias-border-l2)}
@@ -575,6 +602,7 @@ window.__ModuleLoader__.load({
           h('div',{className:'kw-start'},
             h(icon,{size:34}),h('h2',null,'开始写作'),
             h('p',null,'告诉 AI 你想写什么。'),
+            h(DraftList,{key:sessionId,model:m,busy:s.busy}),
             h('label',null,'工作区路径',h('input',{value:initialPath,onChange:e=>setInitialPath(e.target.value),placeholder:'例如 初稿.md','aria-label':'文稿路径','aria-invalid':!!s.error,'aria-describedby':s.error?'kw-error-'+sessionId:undefined})),
             s.error&&h('p',{id:'kw-error-'+sessionId,role:'alert',style:{color:'var(--dsw-alias-state-error-primary)',textAlign:'left',fontSize:13}},s.status),
             h('div',{className:'kw-actions'},

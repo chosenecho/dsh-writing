@@ -3,6 +3,25 @@ import assert from 'node:assert/strict'
 import {posix} from 'node:path'
 import {document} from './files.mjs'
 
+test('列表只返回当前工作区的文稿路径，保留子目录以区分同名稿件',async()=>{
+  const entry=(name,type='file',target='/work/'+name)=>({name,type,target})
+  const fs={resolve:path=>path,contains:(root,path)=>path.startsWith(root+'/'),
+    listDir:path=>{
+      if(path==='/work/小说') return [entry('初稿.txt','file','/work/小说/初稿.txt')]
+      assert.equal(path,'/work')
+      return [entry('初稿.txt'),entry('随笔.MD'),entry('小说','directory'),entry('图.png'),
+        entry('.git','directory'),entry('外部.md','file','/outside/a.md'),{...entry('大.md'),size:1048577}]
+    }}
+  const ctx={fs,workspaceFiles:{scopeOf:id=>id==='s'?{workspaceRoot:'/work'}:undefined}}
+  const list=()=>document(ctx,{action:'list',sessionId:'s'})
+  assert.deepEqual((await list()).paths,['初稿.txt','随笔.MD','小说/初稿.txt'])
+  await assert.rejects(document(ctx,{action:'list',sessionId:'other'}),/scope/)
+  fs.listDir=()=>[]
+  assert.deepEqual(await list(),{paths:[]})
+  fs.listDir=()=>{throw Error('denied')}
+  await assert.rejects(list(),/denied/)
+})
+
 function fixture(){
   const files=new Map()
   let revision=0
