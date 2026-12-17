@@ -1,6 +1,6 @@
 # 一起写作 · dsh-writing
 
-<p align="center"><img src="https://chosenecho.github.io/dsh-plugin-index/icons/dsh-writing.svg" width="112" height="112" alt="一起写作"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/ChosenEcho/dsh-writing/main/icons/icon.svg" width="112" height="112" alt="一起写作"></p>
 
 <p align="center"><strong>把写作放进对话，也把文稿留在眼前。</strong><br>Standalone DeepSeek Harness editor for Markdown and plain-text documents.</p>
 
