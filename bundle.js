@@ -606,12 +606,13 @@ var WritingMarkdown=(()=>{var Yn=Object.defineProperty;var rf=Object.getOwnPrope
           check()
           if(show) {
             try {sessionStorage.removeItem('writing-hidden:'+sessionId)} catch {}
-            show()
-            for(let i=0;i<30 && !view?.visible();i++) await new Promise(resolve=>setTimeout(resolve,40))
-            check()
-            await new Promise(resolve=>setTimeout(resolve,60))
-            check()
-            if(!view?.visible() || !view.reveal(state)) throw Error('未确认展示，勿重复写入')
+            await show()
+            for(let i=0;i<100;i++) {
+              check()
+              if(view?.visible() && view.reveal(state))break
+              if(i===99)throw Error('未确认展示，请用 open 查看原文件，勿重复写入')
+              await new Promise(resolve=>setTimeout(resolve,40))
+            }
           }
           return {...result(),success:true,documentTarget:full,...describe(focus)}
         } catch(e) {return {...result(),success:false,error:e.message}}
@@ -634,7 +635,7 @@ var WritingMarkdown=(()=>{var Yn=Object.defineProperty;var rf=Object.getOwnPrope
         let path
         try {if(sessionStorage.getItem('writing-hidden:'+sessionId))return;path=sessionStorage.getItem('writing:'+sessionId)} catch {}
         if(!path) path=(await call('last').catch(()=>({}))).path
-        if(path && !state.path && !state.busy) return open('read',path)
+        if(path && !state.path && !state.busy) return open('read',path,'',false)
       }
       const model={restore,refresh,recoverStash,discardStash,flushStash,close(){epoch++;focus=null;try{sessionStorage.setItem('writing-hidden:'+sessionId,'1')}catch{};flushStash();set({mark:null});void save()},call,run,quote,open,save,
         manual,select,set,bind(v){view=v},epoch:()=>epoch,
@@ -906,7 +907,7 @@ var WritingMarkdown=(()=>{var Yn=Object.defineProperty;var rf=Object.getOwnPrope
           async function poll() {
             try {
               const {id,args}=await m.call('poll')
-              if(id) {
+              if(id && !stopped && (await m.call('claim',{id})).claimed) {
                 const result=stopped?{success:false,error:'当前会话已切换'}:await m.run(args,()=>show(sessionId),expected,async()=>{
                   if(stopped)throw Error('当前会话已切换')
                   for(const tab of ctx.sidebarRight.tabsIn(sessionId).filter(t=>t.kind===kind)) {
@@ -915,9 +916,16 @@ var WritingMarkdown=(()=>{var Yn=Object.defineProperty;var rf=Object.getOwnPrope
                   }
                   if(ctx.sidebarRight.tabsIn(sessionId).some(t=>t.kind===kind))throw Error('写作视图尚未关闭')
                 })
-                await m.call('ack',{id,result})
+                // Retry only the acknowledgement. Never repeat the edit.
+                for(let attempt=0;attempt<3;attempt++) {
+                  try {await m.call('ack',{id,result});break}
+                  catch(e) {
+                    if(attempt===2)throw e
+                    await new Promise(resolve=>setTimeout(resolve,300))
+                  }
+                }
               }
-            } catch {} finally {if(!stopped) timer=setTimeout(poll,850)}
+            } catch(e) {console.warn('[dsh-writing] 编辑器通信失败',e.name)} finally {if(!stopped) timer=setTimeout(poll,850)}
           }
           timer=setTimeout(poll,500)
           return ()=>{stopped=true;clearTimeout(timer)}

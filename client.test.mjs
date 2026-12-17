@@ -20,7 +20,6 @@ function fixture(env={}){
   return {m:sandbox.model,files}
 }
 
-import {writingTurn,disclose} from './disclosure.mjs'
 
 test('Markdown and plain text share the host-styled quote action',()=>{
   const source=readFileSync(new URL('./client.js',import.meta.url),'utf8')
@@ -63,31 +62,20 @@ test('manual file switch cancels queued operations for the old view',async()=>{
   assert.equal((await m.run({action:'replace',target:documentTarget,text:'误写'},null,expected)).success,false)
   assert.equal((await m.run({action:'close'},null,expected,()=>{throw Error('must not hide')})).success,false)
   assert.equal(files.get('另一篇.md'),'另一篇')
-  assert.equal(writingTurn('先收起来',true),true)
 })
-test('current human turn only, scoped and withdrawn on topic change',()=>{
-  let claim,registry
-  const tool={name:'writing_editor'},agent={session:{}}
-  disclose({on(_,fn){claim=fn},tools:{include(r){registry=r}}},tool)
-  function send(text,kind='user'){
-    claim({agent,message:{source:{kind},content:[{type:'text',text}]}})
-    assert.deepEqual(registry.getAll({session:{}}),[])
-    return registry.get(tool.name,agent)
+test('three new drafts switch the visible text and reopening preserves all three',async()=>{
+  const {m,files}=fixture(), shown=[]
+  const show=()=>m.bind({visible:()=>true,reveal:s=>{shown.push([s.path,s.text]);return true}})
+  const drafts=['rain','wind','snow'].map(t=>[t+'.md','# '+t])
+  for(const [path,text] of drafts){
+    const result=await m.run({action:'create',path,text},show)
+    assert.ok(result.success && result.visible && result.saved)
+    assert.equal(result.path,path)
   }
-  assert.equal(send('你好'),undefined)
-  assert.equal(send('写一篇文章','runtime-context'),undefined)
-  assert.equal(send('我想写一篇文章'),tool)
-  assert.equal(send('这里改一下'),tool)
-  assert.equal(send('撤销'),tool)
-  assert.equal(send('结尾平缓一点'),tool)
-  assert.equal(send('对比一下'),tool)
-  assert.equal(send('聊点别的'),undefined)
-  assert.equal(send('你好'),undefined)
-  assert.equal(writingTurn('帮我写一个排序函数'),false)
-  assert.equal(writingTurn('结尾平缓一点'),true)
-  assert.equal(writingTurn('正文更自然一些'),true)
-  assert.equal(writingTurn('只翻译，结尾自然一点',true),false)
-  assert.equal(writingTurn('这个算法的结尾简短一点',true),false)
+  assert.equal((await m.run({action:'create',path:'rain.md',text:'collision'},show)).success,false)
+  assert.ok((await m.run({action:'open',path:'rain.md'},show)).success)
+  assert.deepEqual(shown,[...drafts,drafts[0]])
+  assert.deepEqual([...files],drafts)
 })
 
 test('create, locate second phrase, replace, undo, redo, reject expired target',async()=>{
@@ -228,7 +216,6 @@ test('compact quote keeps full prose in chat and target in the editor',async()=>
   assert.equal(payload,text)
   assert.equal(summary.label,'电话里就只剩下电，这是后半部分。…')
   assert.equal(summary.title,summary.label)
-  assert.equal(writingTurn('> 电话里就只剩下电\n\n改一下这段'),true)
   const {target}=await m.run({action:'state'})
   assert.ok((await m.run({action:'replace',target,text:'新句'})).success)
   assert.equal(m.snapshot().text,text+'\n新句')

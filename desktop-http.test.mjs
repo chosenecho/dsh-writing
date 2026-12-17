@@ -27,3 +27,25 @@ test('desktop forwarded POST works and cross-site writes are rejected',async t=>
  response=await post(headers);assert.equal(response.status,403)}
  response=await post({},'GET');assert.equal(response.status,403)
 })
+test('tool is registered before any turn and a lost poll can be retried until claimed',async()=>{
+ let tool,route
+ apply({on(name){assert.notEqual(name,'agent/inbox/claimed')},effect:f=>f(),tools:{register:t=>{tool=t}},webServer:{register:r=>{route=r}}})
+ assert.equal(tool.name,'writing_editor')
+ const send=async(action,id)=>{
+   let value
+   const req={setEncoding(){},method:'POST',headers:{'x-ka-writing':'1'},async *[Symbol.asyncIterator](){yield JSON.stringify({sessionId:'s',action,id,result:{success:true}})}}
+   await route.handler(req,{setHeader(){},writeHead(){return this},end:s=>{value=JSON.parse(s)}})
+   return value
+ }
+ for(const session of [{id:'s'},{id:'s'}]){
+   const pending=tool.execute({action:'state'},{agent:{session}})
+   const {id}=await send('poll')
+   assert.ok(id)
+   assert.equal((await send('poll')).id,id)
+   assert.equal((await send('claim',id)).claimed,true)
+   assert.equal((await send('claim',id)).claimed,false)
+   assert.deepEqual(await send('poll'),{})
+   await send('ack',id)
+   assert.equal(JSON.parse(await pending).success,true)
+ }
+})

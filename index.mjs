@@ -1,4 +1,3 @@
-import {disclose} from './disclosure.mjs'
 import {randomUUID} from 'node:crypto'
 import {defineTool} from '@deepseek-ai/dsh-tools'
 import {document} from './files.mjs'
@@ -12,9 +11,9 @@ export function apply(ctx) {
   // Only the session's live editor knows its uncommitted text and IME state.
   const pending = new Map()
   ctx.on('dispose',()=>{for (const job of pending.values()) job.finish('插件已关闭')})
-  disclose(ctx,defineTool({
+  ctx.effect(()=>ctx.tools.register(defineTool({
     name:'writing_editor',host:'independent',
-    description:'直接操作会话文稿。用户委托改稿时实际执行 replace，不只在聊天贴改写。本轮有此工具时重新核对状态，不沿用历史不可用的判断。create(path,text)起草并展示，空稿显式传空串。open(path)打开。state 查看当前文件、可见段落和最近目标。修改用户引文先调用 state，核对 excerpt 后使用 target。documentTarget 指全文。read 按 offset 分页读取或指定 paragraph（非空行），find(query)查原文。reveal 用 paragraph(从1起，-1末段)、query+occurrence(从1起) 或 target 定位高亮。仅讨论不改。replace(target,text) 必须用上述返回的目标，mode=before/after 插入，text为空删除。undo/redo 撤销或重做。close 保存成功后仅收起当前会话写作视图，保存失败保留视图和草稿。结果过期先重读，不用其他工具覆盖。',
+    description:'直接操作会话文稿。用户委托改稿时实际执行 replace，不只在聊天贴改写。另写一篇时用新文件名 create，保留前稿。已有文件用 open。禁止删除重建或绕过编辑器写稿。未确认时先 state 核实。create(path,text)起草并展示，空稿显式传空串。open(path)打开。state 查看当前文件、可见段落和最近目标。修改用户引文先调用 state，核对 excerpt 后使用 target。documentTarget 指全文。read 按 offset 分页读取或指定 paragraph（非空行），find(query)查原文。reveal 用 paragraph(从1起，-1末段)、query+occurrence(从1起) 或 target 定位高亮。仅讨论不改。replace(target,text) 必须用上述返回的目标，mode=before/after 插入，text为空删除。undo/redo 撤销或重做。close 保存成功后仅收起当前会话写作视图，保存失败保留视图和草稿。结果过期先重读，不用其他工具覆盖。',
     parameters:{action:{type:'string',enum:['open','create','state','read','find','reveal','replace','undo','redo','close'],required:true},
       path:{type:'string'},target:{type:'string'},query:{type:'string'},paragraph:{type:'integer'},occurrence:{type:'integer'},
       offset:{type:'integer'},mode:{type:'string',enum:['before','after','replace']},text:{type:'string'}},
@@ -29,11 +28,11 @@ export function apply(ctx) {
           pending.delete(sid)
           resolve(message)
         }
-        const timer=setTimeout(()=>finish('编辑器未确认，请检查原稿，勿重复操作'),15000)
+        const timer=setTimeout(()=>finish('编辑器未确认，请检查原稿，勿重复操作'),30000)
         pending.set(sid,{id,args,finish})
       })
     }
-  }))
+  })))
   ctx.effect(()=>ctx.webServer.register({
     kind:'exact',path:'/ka-writing',auth:'required',
     async handler(req,res) {
@@ -75,18 +74,23 @@ export function apply(ctx) {
           return send({})
         }
         if(data.action==='poll') {
-          if(!job || job.sent) return send({})
-          job.sent=true
+          if(!job || job.claimed) return send({})
           return send({id:job.id,args:job.args})
         }
+        // Only a live pane may take ownership. Retrying poll cannot replay a write.
+        if(data.action==='claim') {
+          if(!job || job.id!==data.id || job.claimed) return send({claimed:false})
+          job.claimed=true
+          return send({claimed:true})
+        }
         if(data.action==='ack') {
-          if(job && job.id===data.id) job.finish(JSON.stringify(data.result??{success:false,error:'缺少执行结果'}))
+          if(job?.claimed && job.id===data.id) job.finish(JSON.stringify(data.result??{success:false,error:'缺少执行结果'}))
           return send({})
         }
         send(await document(ctx,data))
       } catch(e) {
         send({error: ['FS_ALREADY_EXISTS','FS_STALE_VERSION'].includes(e.code)
-          ? '文件已存在或版本已变化，未覆盖。请另存或重新打开。'
+          ? '文件已存在或版本已变化，未覆盖。用 open 打开已有文件或另选新文件名，禁止删除重建。'
           : '操作失败，请检查工作区路径、权限与格式（UTF-8，最多 1 MiB）。'})
       }
     }

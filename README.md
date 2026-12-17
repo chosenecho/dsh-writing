@@ -35,7 +35,7 @@ dsh-writing 是 DeepSeek Harness 的独立写作编辑器。你可以让 AI 起�
 
 ## 兼容性与限制
 
-面向 Harness Web profile，Node.js 24+，并声明依赖 @deepseek-ai/dsh-tools。0.3.0 包已在隔离 Harness Web profile 中验证可加载。这不代表真实模型质量、桌面端或所有 Harness 版本均已验证。写作工具按本地中英文规则判断相关请求，含糊请求可能漏判。浏览器暂存仅在当前浏览器和工作区有效，工作区文件是保存依据。
+面向 Harness Web profile，Node.js 24+，并声明依赖 @deepseek-ai/dsh-tools。0.3.0 包已在隔离 Harness Web profile 中验证可加载。这不代表真实模型质量、桌面端或所有 Harness 版本均已验证。启用后始终提供写作工具，由模型根据对话决定何时使用。浏览器暂存仅在当前浏览器和工作区有效，工作区文件是保存依据。
 
 ## 构建与测试
 
@@ -55,3 +55,7 @@ MIT License · 许可证文本见 [LICENSE](LICENSE)。
 ## 0.3.2
 
 Fix Desktop HTTP requests after the Host validates the application origin and strips Origin and Sec-Fetch-Site. Preserve Host authentication, custom request headers, POST-only access and explicit origin checks. Added HTTP regression coverage. Offline tests passed. Full Desktop UI workflow remains unverified.
+
+## 0.3.3
+
+写作工具常驻，切换稿件时确认正文。升级后请完整重启 Harness，以便前后端同时生效。持续断线仍可能超时。
