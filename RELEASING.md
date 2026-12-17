@@ -6,10 +6,13 @@
 - Run npm ci --prefix markdown --ignore-scripts, npm run build:editor, and npm test.
 - Confirm bundle.js matches the source build and retains all third-party license comments.
 - Install from the public GitHub package with the official dsh plugin command when available. Use a clean, isolated Harness Web profile.
-- Verify the bundle loads, writing_editor appears only for a writing task, and disappears after a topic change.
+- Verify the bundle loads, writing_editor stays registered across topic changes, and discussion alone never changes a file.
 - Verify create, open, save, quote, locate, replace, undo, redo, conflict handling, and plugin disable behavior with a synthetic document.
 - Record each step, environment, observed result, and remaining limitation. Keep model-driven behavior evidence separate from mock tests.
 - Review the release archive for credentials, user documents, local paths, caches, and unrelated project files.
+
+- Run npm pack --json after building. Compare the manifest with the file allowlist and reject nested dependencies and executables.
+- Check separate browser drafts, offline recovery, copying before autosave and reopening in the same turn. Verify disk contents and the displayed file independently.
 
 ## GitHub release
 

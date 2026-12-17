@@ -10,6 +10,32 @@ export const inject = ['webServer','workspaceFiles','fs','tools','sessions']
 export function apply(ctx) {
   // Only the session's live editor knows its uncommitted text and IME state.
   const pending = new Map()
+  // Keep the failure local to this turn, including unknown-tool dispatches.
+  const failed = new WeakSet()
+  const calls = new WeakMap()
+  ctx.on('session/event',(session,event)=>{
+    if(event.type==='turn/start'||event.type==='turn/end') {
+      failed.delete(session)
+      calls.delete(session)
+    } else if(event.type==='tool/call' && event.data.name==='writing_editor') {
+      const ids=calls.get(session)??new Set()
+      ids.add(event.data.callId)
+      calls.set(session,ids)
+    } else if(event.type==='tool/result') {
+      const msg=event.data.message
+      if(!calls.get(session)?.delete(msg.toolCallId))return
+      let ok=false
+      try {ok=!msg.isError && JSON.parse(msg.content[0].text).success===true} catch {}
+      if(!ok)failed.add(session)
+    }
+  })
+  ctx.on('tools/pre-execute',async(exec,next)=>{
+    const session=exec.agent?.session
+    if(session && (failed.has(session)||pending.has(session.id)) &&
+        /^(?:cua_run_code|run_code|code|bash|shell|powershell|exec_command|apply_patch|write_file|edit_file|write|edit|mcp__.*__call_tool)$/i.test(exec.name))
+      return {kind:'deny',reason:'写作编辑器未确认。停止并报告，禁止用代码或其他工具代写文稿。'}
+    return next()
+  })
   ctx.on('dispose',()=>{for (const job of pending.values()) job.finish('插件已关闭')})
   ctx.effect(()=>ctx.tools.register(defineTool({
     name:'writing_editor',host:'independent',
@@ -28,7 +54,7 @@ export function apply(ctx) {
           pending.delete(sid)
           resolve(message)
         }
-        const timer=setTimeout(()=>finish('编辑器未确认，请检查原稿，勿重复操作'),30000)
+        const timer=setTimeout(()=>finish((pending.get(sid)?.claimed?'编辑器已接单但未确认结果':'当前会话没有编辑器接单')+'，停止并报告，勿重复操作或用代码代写。'),30000)
         pending.set(sid,{id,args,finish})
       })
     }

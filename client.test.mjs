@@ -5,7 +5,7 @@ import vm from 'node:vm'
 
 function fixture(env={}){
   const files=env.files??=new Map(), storage=env.storage??=new Map()
-  const sandbox={localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},AbortSignal,crypto,setTimeout,clearTimeout,
+  const sandbox={localStorage:{get length(){return storage.size},key:i=>[...storage.keys()][i],getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},AbortSignal,crypto,setTimeout,clearTimeout,
     window:{__ModuleLoader__:{load:plugin=>plugin.factory(()=>({}))}},
     async fetch(url,options){
       const {action,path,text}=JSON.parse(options.body)

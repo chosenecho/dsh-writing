@@ -9,6 +9,22 @@ source=source.replace("import {defineTool} from '@deepseek-ai/dsh-tools'",'const
 source=source.replace(/from '([.][/][^']+)'/g,(_,path)=>'from '+JSON.stringify(new URL(path,import.meta.url).href))
 source=source.replace("new URL('./pdf.worker.mjs',import.meta.url)",JSON.stringify(new URL('./pdf.worker.mjs',import.meta.url).href))
 const {apply}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'))
+test('editor failure blocks fallback code only in the affected turn',async()=>{
+ const hooks=new Map(),session={id:'a'}
+ apply({on:(n,f)=>hooks.set(n,f),effect:f=>f(),tools:{register(){}},webServer:{register(){}}})
+ const event=(type,data)=>hooks.get('session/event')(session,{type,data})
+ const check=async(name,s=session)=>(await hooks.get('tools/pre-execute')({name,agent:{session:s}},async()=>({kind:'allow'}))).kind
+ for(const text of ['Error: unknown tool "writing_editor"','编辑器未确认','{"success":false}']){
+   event('tool/call',{name:'writing_editor',callId:'1'})
+   event('tool/result',{message:{toolCallId:'1',content:[{text}]}})
+   assert.equal(await check('cua_run_code'),'deny')
+   assert.equal(await check('write_file'),'deny')
+   assert.equal(await check('writing_editor'),'allow')
+   assert.equal(await check('cua_run_code',{id:'b'}),'allow')
+   event('turn/end',{})
+   assert.equal(await check('cua_run_code'),'allow')
+ }
+})
 test('desktop forwarded POST works and cross-site writes are rejected',async t=>{
  const routes=new Map()
  apply({on(){},effect:f=>f(),tools:{register(){},include(){}},systemPrompt:{context(){}},
