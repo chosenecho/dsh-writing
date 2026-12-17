@@ -32,10 +32,11 @@ export async function document(ctx, {sessionId, action, path, text, version}) {
   if (action === 'read') {
     const info = await fs.stat(file)
     if (info.type !== 'file' || info.size > limit) throw Error('size')
+    if (version && version === info.version) return {unchanged:true,version}
     const bytes = await fs.readBytes(file, undefined, limit)
     const content = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)
     if (content.includes('\0') || (await fs.stat(file)).version !== info.version) throw Error('read')
-    return {text:content,version:info.version,workspaceId:scope.workspaceRoot}
+    return {text:content,version:info.version,workspaceId:scope.workspaceRoot,filePath:fs.processPath(file)}
   }
   if (typeof text !== 'string' || text.includes('\0') || Buffer.byteLength(text)>limit) throw Error('size')
   if (action !== 'create' && !(action === 'save' && typeof version === 'string' && version)) throw Error('action')
@@ -53,5 +54,5 @@ export async function document(ctx, {sessionId, action, path, text, version}) {
   if(policyService && !session) throw Error('session')
   const policy=policyService?.resolve({session})
   const saved = await fs.writeText(file,text,intent,undefined,policy)
-  return {version:saved.version,workspaceId:scope.workspaceRoot}
+  return {version:saved.version,workspaceId:scope.workspaceRoot,filePath:fs.processPath(file)}
 }

@@ -65,3 +65,34 @@ test('tool is registered before any turn and a lost poll can be retried until cl
    assert.equal(JSON.parse(await pending).success,true)
  }
 })
+test('registered native dispatch binds begin and end to one window and checks the actual edit intent',async()=>{
+ const hooks=new Map(),session={id:'s'},exec={agent:{session},name:'edit',arguments:{file_path:'稿.md'},token:Symbol()}
+ let route,tool
+ apply({on:(n,f)=>hooks.set(n,f),effect:f=>f(),tools:{register:t=>tool=t},webServer:{register:r=>route=r},
+   workspaceFiles:{scopeOf:async()=>({workspaceRoot:'/w'})},fs:{resolve:async p=>({targetKey:p}),stat:async()=>({version:'before'})}})
+ assert.ok(!tool.parameters.action.enum.includes('read')&&!tool.parameters.action.enum.includes('find'))
+ const send=async(action,id,owner='main',current='稿.md')=>{
+   let value
+   const req={setEncoding(){},method:'POST',headers:{'x-ka-writing':'1'},async *[Symbol.asyncIterator](){yield JSON.stringify({sessionId:'s',action,id,owner,current,epoch:4,result:{success:true,version:'before'}})}}
+   await route.handler(req,{setHeader(){},writeHead(){return this},end:s=>{value=JSON.parse(s)}})
+   return value
+ }
+ await send('poll')
+ const pending=hooks.get('tools/execute')(exec,async()=>{
+   assert.deepEqual(await hooks.get('fs/edit-intent')({targetKey:'稿.md'},exec,async()=>undefined),{version:'before'})
+   assert.equal(await hooks.get('fs/edit-intent')({targetKey:'other'},exec,async()=>undefined),undefined)
+   hooks.get('fs/observed')({targetKey:'稿.md'},{kind:'present',version:'after'},exec)
+   return {isError:false,value:123}
+ })
+ for(const action of ['nativeBegin','nativeEnd']){
+   await new Promise(r=>setImmediate(r))
+   const {id,args}=await send('poll')
+   assert.equal(args.action,action)
+   if(action==='nativeEnd')assert.equal(args.version,'after')
+   assert.ok(!(await send('claim',id,'wrong')).claimed)
+   assert.ok((await send('claim',id)).claimed)
+   await send('ack',id)
+ }
+ assert.equal((await pending).value,123)
+ assert.ok(tool.description.includes('返回的 file_path'))
+})

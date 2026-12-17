@@ -65,7 +65,7 @@ window.__ModuleLoader__.load({
       }
       async function call(action,data={}) {
         const response=await fetch('/ka-writing',{method:'POST',headers:{'Content-Type':'application/json','X-KA-Writing':'1'},
-          body:JSON.stringify({sessionId,action,...data}),signal:AbortSignal.timeout(10000)}).catch(e=>{
+          body:JSON.stringify({sessionId,action,owner,current:state.path,epoch,...data}),signal:AbortSignal.timeout(10000)}).catch(e=>{
             if(e.name==='TypeError'||e.name==='TimeoutError')throw Error('连接失败，请检查文稿保存状态')
             throw e
           })
@@ -76,6 +76,7 @@ window.__ModuleLoader__.load({
       }
       async function save() {
         clearTimeout(timer)
+        if(state.nativeConflict)return false
         if(saving) return (await saving) && save()
         if(!state.dirty) return true
         if(state.composing || state.busy) return false
@@ -91,7 +92,7 @@ window.__ModuleLoader__.load({
         }).catch(e=>{set({status:e.message,error:true});return false}).finally(()=>{saving=null;set({saving:false})})
         return saving
       }
-      let focus, full, history=[], cursor=0, view, epoch=0
+      let focus, full, history=[], cursor=0, view, epoch=0, native
       const targets=new Map()
       const token=()=>crypto.randomUUID()
       function invalidate() {
@@ -115,7 +116,8 @@ window.__ModuleLoader__.load({
       const safeEnd=i=>splitsPair(i)?i-1:i
       function describe(r) {
         if(!r) return {}
-        return {target:r.target,excerpt:state.text.slice(r.start,safeEnd(Math.min(r.end,r.start+360))),length:r.end-r.start}
+        const line=i=>state.text.slice(0,i).split('\n').length
+        return {startLine:line(r.start),endLine:line(Math.max(r.start,r.end-1)),target:r.target,excerpt:state.text.slice(r.start,safeEnd(Math.min(r.end,r.start+360))),length:r.end-r.start}
       }
       function locate({query,occurrence,paragraph,target}) {
         if(target) {
@@ -164,6 +166,7 @@ window.__ModuleLoader__.load({
             r.end=Math.max(c,r.end+c-b)
           }
         }
+        const inserted=text.slice(a,c)
         history.length=cursor
         for(let i=cursor-1;i>=0;i--) {
           const h=history[i]
@@ -171,6 +174,19 @@ window.__ModuleLoader__.load({
           else if(a>=h.start+h.after.length && h.after.length) {
             a+=h.before.length-h.after.length
             b+=h.before.length-h.after.length
+          } else if(h.native && a>h.start && b<h.start+h.after.length) {
+            // Map a later hand edit through unchanged lines between patch hunks.
+            const left=h.after.lastIndexOf('\n',a-h.start-1)+1
+            const right=h.after.indexOf('\n',b-h.start)
+            const anchor=h.after.slice(left,right)
+            const pos=h.before.indexOf('\n'+anchor+'\n')
+            if(!left || right<0 || !anchor || pos<0 || pos!==h.before.lastIndexOf('\n'+anchor+'\n') ||
+                h.after.indexOf('\n'+anchor+'\n')!==h.after.lastIndexOf('\n'+anchor+'\n')) {
+              history.splice(0,i+1);cursor=history.length;break
+            }
+            h.after=h.after.slice(0,a-h.start)+inserted+h.after.slice(b-h.start)
+            a+=pos+1-left;b+=pos+1-left
+            h.before=h.before.slice(0,a-h.start)+inserted+h.before.slice(b-h.start)
           } else {
             history.splice(0,i+1)
             cursor=history.length
@@ -224,7 +240,7 @@ window.__ModuleLoader__.load({
       }
       async function open(action,path,initial='',manualIntent=true) {
         if(!['read','create','copy'].includes(action) || state.busy || state.composing || !path) return false
-        if(action!=='copy' && !(await save())) return false
+        if(action!=='copy' && !(state.nativeConflict && !state.dirty) && !(await save())) return false
         if(state.busy || state.composing || saving || (state.dirty && action!=='copy')) return false
         if(manualIntent)epoch++
         const openingEpoch=epoch
@@ -236,6 +252,7 @@ window.__ModuleLoader__.load({
           const result=await call(action==='read'?'read':'create',{path,text:source})
           if(openingEpoch!==epoch)throw Error('文稿已关闭或切换，未重新展示。请核对已写入文件。')
           const raw=result.text??source
+          set({nativeConflict:false,filePath:result.filePath??path})
           if(action==='copy')clearStash(activeDraft)
           activeDraft=null
           const drafts=action==='read'?readStashes(result.workspaceId,path):[]
@@ -312,13 +329,92 @@ window.__ModuleLoader__.load({
       async function run(args,show,expected=epoch,hide) {
         const {action,path}=args
         const check=()=>{if(expected!==epoch) throw Error('文稿已关闭或切换，请核对目标文件')}
-        const result=()=>({path:state.path,characters:Array.from(state.text).length,saved:!!state.path&&!state.dirty,
+        const result=()=>({path:state.path,file_path:state.filePath,characters:Array.from(state.text).length,saved:!!state.path&&!state.dirty,
           visible:!!view?.visible(),canUndo:cursor>0,canRedo:cursor<history.length})
         try {
+          if(action==='nativeBegin') {
+            if(native)throw Error('文稿已有文件操作')
+            await ready();check()
+            if(path!==state.path || (args.epoch!==undefined && args.epoch!==epoch))throw Error('文稿已切换')
+            if(!await save() || state.dirty)throw Error(state.status||'未能保存')
+            check()
+            native={id:args.id,text:state.text,path:state.path,epoch,reading:args.reading}
+            native.timeout=setTimeout(()=>{
+              native=null
+              set({busy:false,nativeInput:false,nativeConflict:true,error:true,status:'文件操作未确认，请核对磁盘和本地手稿'})
+            },45000)
+            native.timeout.unref?.()
+            clearTimeout(timer)
+            // busy protects only the short native dispatch, never model thinking.
+            set({busy:true,nativeInput:true})
+            return {success:true,version:state.version}
+          }
+          if(action==='nativeEnd') {
+            if(!native || native.id!==args.id)throw Error('文件操作身份不符，未同步')
+            const operation=native
+            clearTimeout(operation.timeout)
+            try {
+              const result=await call('read',{path:operation.path,version:operation.reading?state.version:undefined})
+              if(epoch!==operation.epoch || state.path!==operation.path)throw Error('文件操作已执行，文稿已关闭或切换')
+              if(result.unchanged)return {success:true}
+              const raw=result.text, text=raw.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n')
+              if(state.composing) {
+                flushStash()
+                clearTimeout(timer)
+                set({nativeConflict:true,status:'本地手稿与磁盘修改冲突，已暂停保存，请另存本地手稿后重开原文件',error:true})
+                throw Error('文件操作期间正文发生变化，已保留本地草稿，请核对磁盘文件')
+              }
+              if(state.text!==operation.text) {
+                if(operation.reading && text===operation.text) {
+                  set({dirty:true,version:result.version,bom:raw.startsWith('\uFEFF')?'\uFEFF':'',
+                    eol:raw.includes('\r\n')?'\r\n':'\n',status:'读取期间有新输入，等待保存'})
+                  flushStash();clearTimeout(timer);timer=setTimeout(save,600)
+                  return {success:true}
+                }
+                flushStash();clearTimeout(timer)
+                set({nativeConflict:true,status:'本地手稿与磁盘修改冲突，已暂停保存，请另存本地手稿后重开原文件',error:true})
+                throw Error('文件操作期间正文发生变化，已保留本地草稿，请核对磁盘文件')
+              }
+              if(text!==state.text && !operation.reading && ((args.failed && !args.committed) || (args.version && args.version!==result.version)))throw Error('文件已在外部变化，请核对后再操作')
+              if(text!==state.text) {
+                if(operation.reading){
+                  invalidate()
+                  const nextRaw=raw.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n')
+                  set({text:nextRaw,dirty:false,version:result.version,bom:raw.startsWith('\uFEFF')?'\uFEFF':'',
+                    eol:raw.includes('\r\n')?'\r\n':'\n',status:'已同步',mark:null,selected:false,canUndo:false,canRedo:false})
+                  clearStash(activeDraft);activeDraft=null
+                  return {success:true}
+                }
+                let start=0,b=state.text.length,c=text.length
+                while(start<b && start<c && state.text[start]===text[start])start++
+                while(b>start && c>start && state.text[b-1]===text[c-1]){b--;c--}
+                history.splice(cursor,Infinity,{native:true,start,before:state.text.slice(start,b),after:text.slice(start,c)})
+                if(history.length>20)history.shift()
+                cursor=history.length
+                change(text,range(start,c))
+                clearTimeout(timer)
+              }
+              set({dirty:false,version:result.version,bom:raw.startsWith('\uFEFF')?'\uFEFF':'',
+                eol:raw.includes('\r\n')?'\r\n':'\n',status:args.failed?'文件操作失败，已核对当前文件':'已同步'})
+              clearStash(activeDraft);activeDraft=null
+              if(text!==operation.text && view?.visible())requestAnimationFrame(()=>{
+                if(epoch===operation.epoch && state.text===text && state.mark && view?.visible())view.reveal(state)
+              })
+              return {success:true}
+            } catch(e) {
+              clearTimeout(timer)
+              flushStash()
+              set({nativeConflict:true,status:e.message,error:true})
+              throw e
+            } finally {
+              native=null;set({busy:false,nativeInput:false})
+              if(state.dirty && !state.nativeConflict){clearTimeout(timer);timer=setTimeout(save,600)}
+            }
+          }
           check()
           if(args.occurrence!==undefined && (!Number.isSafeInteger(args.occurrence)||args.occurrence<1))throw Error('出现位置须从 1 开始')
           if(action==='find' && !args.query) throw Error('请提供查找原文')
-          const metadata=action==='state'||action==='read'||action==='find'
+          const metadata=action==='state'||action==='read'||action==='find'||action==='longText'
           if(!metadata){await ready(); check()}
           if(action==='close') {
             if(path && path!==state.path)throw Error('目标文稿已切换')
@@ -337,8 +433,8 @@ window.__ModuleLoader__.load({
             if(path && path!==state.path) throw Error('请先打开目标文件')
             if(action==='state') return {...result(),success:true,paragraphs:paragraphs().length,visibleParagraphs:view?.paragraphs(),...describe(focus),documentTarget:full}
             if(!state.path) throw Error('未打开文稿')
-            if(action==='read' && args.offset!==undefined && (!Number.isSafeInteger(args.offset)||args.offset<0)) throw Error('无效偏移')
-            if(action==='read') {
+            if((action==='read'||action==='longText') && args.offset!==undefined && (!Number.isSafeInteger(args.offset)||args.offset<0)) throw Error('无效偏移')
+            if(action==='read'||action==='longText') {
               const r=args.paragraph!==undefined||args.target||args.query?locate(args):{start:0,end:state.text.length,target:full}
               const from=r.start+Math.max(0,args.offset||0),end=safeEnd(Math.min(r.end,from+3000))
               if(splitsPair(from))throw Error('偏移位于字符中间')
@@ -371,7 +467,8 @@ window.__ModuleLoader__.load({
         if(previous.busy || previous.dirty || previous.composing || saving || !previous.path) return
         try {
           const result=await call('read',{path:previous.path})
-          if(state!==previous || result.version===previous.version) return
+          if(state!==previous || (result.version===previous.version && !previous.nativeConflict)) return
+          set({nativeConflict:false})
           invalidate()
           set({text:result.text.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n'),version:result.version,
             bom:result.text.startsWith('\uFEFF')?'\uFEFF':'',eol:result.text.includes('\r\n')?'\r\n':'\n',
@@ -615,7 +712,7 @@ window.__ModuleLoader__.load({
             s.selected&&s.text.slice(0,edge),
             s.selected&&h('span',{ref:selectionEdge},s.text.slice(edge,edge+1)),
             s.selected&&s.text.slice(edge+1)),
-          h('textarea',{key:s.path,ref:area,className:'ka-writing-paper','aria-label':'写作正文',value:s.text,readOnly:!!s.busy,onScroll:align,
+          h('textarea',{key:s.path,ref:area,className:'ka-writing-paper','aria-label':'写作正文',value:s.text,readOnly:!!s.busy&&!s.nativeInput,onScroll:align,
             onChange:e=>m.manual(e.target.value),
             onPointerDown:()=>{release.current=null},
             onPointerUp:e=>{
@@ -694,8 +791,8 @@ window.__ModuleLoader__.load({
           async function poll() {
             try {
               const expected=turnEpoch.current??m.epoch()
-              const {id,args}=await m.call('poll')
-              if(id && !stopped && (await m.call('claim',{id})).claimed) {
+                const {id,args}=await m.call('poll')
+                if(id && !stopped && (await m.call('claim',{id})).claimed) {
                 const result=stopped?{success:false,error:'当前会话已切换'}:await m.run(args,()=>show(sessionId),expected,async()=>{
                   if(stopped)throw Error('当前会话已切换')
                   for(const tab of ctx.sidebarRight.tabsIn(sessionId).filter(t=>t.kind===kind)) {

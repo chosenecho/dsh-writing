@@ -142,7 +142,8 @@ export function mount(parent,m,onSelection) {
       if(lastMark!==s.mark) effects.push(flash.of(s.mark))
       lastMark=s.mark
       const changed=text!==s.text
-      if(view.contentDOM.contentEditable!==String(!s.busy)) view.contentDOM.contentEditable=String(!s.busy)
+      const editable=String(!s.busy || !!s.nativeInput)
+      if(view.contentDOM.contentEditable!==editable)view.contentDOM.contentEditable=editable
       if(!changed && !effects.length) return
       external=true
       try {

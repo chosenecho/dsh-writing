@@ -1,72 +1,49 @@
-# 一起写作 · dsh-writing
+# 文稿编辑器 · dsh-writing 0.3.6
 
-<p align="center"><img src="https://raw.githubusercontent.com/ChosenEcho/dsh-writing/main/icons/icon.png" width="112" height="112" alt="一起写作"></p>
+DeepSeek Harness 自研插件。直接在会话里说「帮我写一篇关于父亲的文章」，接着说「把第二次写到父亲背影的地方给我看看」「这里改得克制一点」「撤销」「重做」。也可直接编辑或选中文字，点击松开鼠标处附近的「引用文本」。输入框预览最多 16 个字符，发送时保留完整选文，定位标识留在编辑器内。无需安装 Explore。
 
-<p align="center"><strong>把写作放进对话，也把文稿留在眼前。</strong><br>Standalone DeepSeek Harness editor for Markdown and plain-text documents.</p>
+手动回到文稿时，打开右侧边栏，选择「写作」。如果已经打开其他工具，先点顶部「＋」进入工具选择页。当前会话还没有文稿时，可以在对话里说出想写的内容，也可以输入工作区内的 .md 或 .txt 路径，选择「打开文稿」或「新建文稿」。新建不会覆盖已有文件。
 
-<p align="center"><a href="https://github.com/ChosenEcho/dsh-plugin-index">一起试试 · Together With Me</a> · <a href="https://chosenecho.github.io/dsh-plugin-index/index.json">插件索引</a></p>
+## Markdown 正文
 
----
+打开 .md 默认排版。直接在正文上选择、引用、复制和输入。排版与源码共享原稿和选区，切换工具栏「源码 / 排版」可检查或修改标记。排版模式复制和引用选中文字时去掉隐藏标记，源码模式保留标记。保存仍写入 Markdown。.txt 保持纯文本。
 
-## 插件简介
+标题、粗体、斜体、删除线、引用、列表和代码在原文位置排版。表格用分隔线简排，链接显示文字，图片显示替代文字，不请求远程资源，不执行 HTML。修改地址或复杂格式请切到源码。
 
-dsh-writing 是 DeepSeek Harness 的独立写作编辑器。你可以让 AI 起草、查找、定位和修改工作区文稿，也可以直接在编辑器里接着写。
+## 工具与切稿
 
-## 安装
+插件启用后常驻注册 writing_editor，由模型结合对话决定何时调用。仅讨论时不改稿。说「再来一篇，换成夜景」时应另取文件名创建，右侧切换并核实正文。可以直接编辑，或说「回到第一篇」打开原文件。重名时保留原文件，禁止删除重建。会话界面需在线，建议同一会话只在一个窗口操作。
 
-运行以下 Harness 官方 CLI 命令安装到 Web profile。
+## 正文读写与编辑器操作
 
-    dsh plugin --profile web add github:ChosenEcho/dsh-writing
+插件同步当前打开的文稿与 Harness 原生文件工具。普通局部修改优先使用 Harness 的 read 和 edit。已知原文可直接精确替换，需要上下文时按行读取附近内容。全文检查可以正常分页，明确委托多处修改时可使用 apply_patch。编辑器在原生操作前保存现有输入，写入后同步正文和撤销历史。若同一位置在执行前被手改，原生精确替换可能失败。出现冲突时核对磁盘与本地暂存，必要时另存副本。
 
-也可将仓库地址交给有本机 profile 访问权限的 AI 助手，要求先检查 Harness 和 Node.js 版本、确认 profile 路径、备份配置，再按官方流程安装并在重启后确认插件加载。执行前查看计划修改的文件。升级前备份 profile。卸载运行 dsh plugin --profile web remove dsh-writing，不会删除工作区文稿。
+| 操作 | 用法 |
+| --- | --- |
+| create、open | 传工作区 path。创建同时传 text，空稿显式传空串。重名不覆盖。 |
+| state | 查询 file_path、选区行号、可见性、可见段落范围、选区或最近定位的片段、全文目标、保存和撤销状态。 |
+| longText | 原生读取截断超长单行时，用 offset 和 next 继续读取当前稿，保留完整字符。 |
+| reveal | 定位并高亮。按非空行从 1 计段，-1 表示末段。相同文字多次出现时用 occurrence 指定第几处。 |
+| replace | 使用当前 target 或全文 documentTarget。mode 为 before 或 after 时插入，默认替换，空串删除。同稿手改后目标随修改移动，切换文稿后旧目标失效。 |
+| close | 保存当前稿后仅关闭当前会话的写作标签。保存失败或输入法未完成时保留草稿与视图。 |
+| undo、redo | 最多保留最近 20 次 AI 编辑。手改时尝试保留未重叠操作，冲突时舍弃不安全的历史。切换文稿、外部更新或刷新会清空编辑历史。 |
 
-## 对话示例
+空稿用 create，填充和续写可用选区或全文目标，不再提供 blank、fill、append 或旧 selection 参数。旧会话的纯文字成功回执不再用于自动恢复文稿，可按文件名重新打开。已有作品不迁移。
 
-- “帮我写一篇关于父亲的文章。”
-- “打开 notes/draft.md，找到第二次写到父亲背影的地方。”
-- “把这段改得克制一点，然后撤销上一步。”
+## 同稿协作
 
-## 主要能力
+Harness 原生读写在对话期间继续提供。原生文件操作开始时，正在编辑的文字、排版模式和输入法状态仍可使用。外部原文匹配失败时请核对，不会自动把旧目标改写请求再次应用。写入期间有本地输入时暂停自动保存并保留草稿，需检查文件并另存。输入法组词时会等待，切稿后旧结果不会应用。
 
-- 编辑 UTF-8 Markdown 和纯文本文件，单文件上限为 1 MiB。
-- 通过对话读取、查找、定位、插入、替换或删除文本，并支持 AI 编辑的撤销与重做。
-- 在 Markdown 排版与源码间切换，保存或另存副本。
-- 安全渲染常见 Markdown，不加载远程图片、不渲染原始 HTML，也不运行嵌入内容。
+文稿上方工具栏左侧为撤销和重做 AI 修改，右侧为保存和另存副本。窄栏只显示图标，悬停可查看用途。底部显示保存状态和字数。
 
-## 兼容性与限制
+## 保存与复验
 
-面向 Harness Web profile，Node.js 24+，并声明依赖 @deepseek-ai/dsh-tools。0.3.6 面向 Harness Web 0.3.0-rc.3，隔离复验使用本地模拟模型。这不代表真实模型质量、桌面端或所有 Harness 版本均已验证。启用后始终提供写作工具，由模型根据对话决定何时使用。浏览器暂存仅在当前浏览器和工作区有效，工作区文件是保存依据。
+仅支持工作区内 UTF-8 的 .md 和 .txt，最多 1 MiB。停止输入约 600 毫秒后保存。未保存的正文在当前浏览器本地暂存，各编辑窗口独立保存。同一会话只有一份暂存且正式文件未变化时自动恢复。多份、其他会话、旧版或有冲突的暂存由用户选择恢复、另存或丢弃。浏览器存储不可用时界面会提示。本地暂存不跨浏览器或设备同步。查看结果分别核对保存状态和实际呈现。跨会话记忆与引导尚未适配，引用按普通消息传递。
 
-## 构建与测试
+前端入口为生成的 bundle.js。修改 client.js 或 markdown 下的模块后，在插件的 markdown 目录运行 `npm ci --ignore-scripts` 和 `node build.mjs`。构建时打包 CodeMirror、Lezer 及依赖的许可声明。运行时无需联网加载编辑器。
 
-    npm test
-    npm run build:editor
+安装上述依赖后，在仓库根目录运行 `node --test plugins/dsh-writing/*.test.mjs`。此前算力机 Harness Web 0.3.0-rc.2 的隔离复验使用模拟模型，检查普通问候、写作、话题切换三阶段的实际工具清单。在长稿第二处重复句上复验滚动、高亮、焦点保留、查询可见段落、读取末段、局部替换、撤销和重做。真实模型自主操作和桌面端另验。
 
-构建过程在 markdown/ 使用锁文件安装依赖。编辑器产物已包含在 bundle.js 中。第三方许可见 THIRD-PARTY-NOTICES.md。离线测试和构建不能单独证明所有模型、宿主版本或设备上的表现。
+Harness 原生工具改造的实现计划和本地验证范围见[项目实施计划](https://github.com/ChosenEcho/llm-educative-competence/blob/main/docs/writing-native-tools-plan-2026-12-17.md)与[验证记录](https://github.com/ChosenEcho/llm-educative-competence/blob/main/docs/writing-native-tools-progress-2026-12-18.md)。
 
-## 一起试试插件矩阵
-
-[查看系列索引与其他独立插件](https://github.com/ChosenEcho/dsh-plugin-index)。反馈问题时请附 Harness 与 Node.js 版本、复现步骤和脱敏日志。请勿上传私人文稿、凭据或完整会话记录。
-
----
-
-MIT License · 许可证文本见 [LICENSE](LICENSE)。
-
-## 0.3.2
-
-Fix Desktop HTTP requests after the Host validates the application origin and strips Origin and Sec-Fetch-Site. Preserve Host authentication, custom request headers, POST-only access and explicit origin checks. Added HTTP regression coverage. Offline tests passed. Full Desktop UI workflow remains unverified.
-
-## 0.3.3
-
-写作工具常驻，切换稿件时确认正文。升级后请完整重启 Harness，以便前后端同时生效。持续断线仍可能超时。
-
-## 0.3.4 至 0.3.5
-
-更新版本及安装包图标。
-
-## 0.3.6
-
-- 另存副本成功后清理本次修改对应的暂存。已经自动保存到原件的改动不会回退。
-- 每个编辑窗口独立暂存。同一会话只有一份暂存且文件版本未变时自动恢复。其他会话、旧版或存在冲突的暂存可按时间和摘要选择。想同时保留两份内容时，选择「另存暂存」。选择「恢复暂存」后保存或切稿会更新原文件。
-- 暂存保存在当前浏览器中，清理站点数据会丢失暂存。存储不足时请保持页面打开并先复制正文。升级前保存文稿并完整重启 Harness。
-- 修复长稿分页拆分字符、无效定位参数和同轮关闭后重开。编辑失败后停止并报告。安装包排除本机构建依赖。
+原生工具改造的计划与本地验证范围见[项目实施计划](https://github.com/ChosenEcho/llm-educative-competence/blob/main/docs/writing-native-tools-plan-2026-12-17.md)与[验证记录](https://github.com/ChosenEcho/llm-educative-competence/blob/main/docs/writing-native-tools-progress-2026-12-18.md)。改造当前尚未部署，真实模型自主工具选择和完整宿主仍待验证。

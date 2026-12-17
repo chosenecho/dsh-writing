@@ -1,17 +1,38 @@
 import {randomUUID} from 'node:crypto'
 import {defineTool} from '@deepseek-ai/dsh-tools'
+import {nativeBridge} from './native.mjs'
 import {document} from './files.mjs'
 
 // Desktop strips Origin/Fetch-Site after checking its application origin.
 // Retain Host authentication, custom request headers and explicit origin checks.
 export const name = 'dsh-writing'
-export const inject = ['webServer','workspaceFiles','fs','tools','sessions']
+export const inject = ['webServer','workspaceFiles','fs','workingDirectory','tools','sessions']
 
 export function apply(ctx) {
   // Only the session's live editor knows its uncommitted text and IME state.
   const pending = new Map()
   // Keep the failure local to this turn, including unknown-tool dispatches.
   const failed = new WeakSet()
+  const active=new Map(), windows=new Map()
+  function enqueue(sid,args,owner) {
+      if (!sid || pending.has(sid)) return JSON.stringify({success:false,error:'编辑器忙或无会话'})
+      return new Promise(resolve=>{
+        const id = randomUUID()
+        function finish(message) {
+          clearTimeout(timer)
+          pending.delete(sid)
+          resolve(message)
+        }
+        const timer=setTimeout(()=>finish((pending.get(sid)?.claimed?'编辑器已接单但未确认结果':'当前会话没有编辑器接单')+'，停止并报告，勿重复操作或用代码代写。'),30000)
+        pending.set(sid,{id,args,finish,owner})
+      })
+  }
+  async function request(sid,args,owner) {
+    const reply=await enqueue(sid,args,owner)
+    if(!reply.startsWith('{'))throw Error(reply)
+    return JSON.parse(reply)
+  }
+  ctx.on('tools/execute',nativeBridge(ctx,request,active,session=>failed.add(session)))
   const calls = new WeakMap()
   ctx.on('session/event',(session,event)=>{
     if(event.type==='turn/start'||event.type==='turn/end') {
@@ -32,31 +53,22 @@ export function apply(ctx) {
   ctx.on('tools/pre-execute',async(exec,next)=>{
     const session=exec.agent?.session
     if(session && (failed.has(session)||pending.has(session.id)) &&
-        /^(?:cua_run_code|run_code|code|bash|shell|powershell|exec_command|apply_patch|write_file|edit_file|write|edit|mcp__.*__call_tool)$/i.test(exec.name))
+        /^(?:cua_run_code|run_code|code|bash|shell|powershell|exec_command|apply_patch|str_replace_editor|write_file|edit_file|write|edit|mcp__.*__call_tool)$/i.test(exec.name))
       return {kind:'deny',reason:'写作编辑器未确认。停止并报告，禁止用代码或其他工具代写文稿。'}
     return next()
   })
   ctx.on('dispose',()=>{for (const job of pending.values()) job.finish('插件已关闭')})
   ctx.effect(()=>ctx.tools.register(defineTool({
     name:'writing_editor',host:'independent',
-    description:'直接操作会话文稿。用户委托改稿时实际执行 replace，不只在聊天贴改写。另写一篇时用新文件名 create，保留前稿。已有文件用 open。禁止删除重建或绕过编辑器写稿。未确认时先 state 核实。create(path,text)起草并展示，空稿显式传空串。open(path)打开。state 查看当前文件、可见段落和最近目标。修改用户引文先调用 state，核对 excerpt 后使用 target。documentTarget 指全文。read 按 offset 分页读取或指定 paragraph（非空行），find(query)查原文。reveal 用 paragraph(从1起，-1末段)、query+occurrence(从1起) 或 target 定位高亮。仅讨论不改。replace(target,text) 必须用上述返回的目标，mode=before/after 插入，text为空删除。undo/redo 撤销或重做。close 保存成功后仅收起当前会话写作视图，保存失败保留视图和草稿。结果过期先重读，不用其他工具覆盖。',
-    parameters:{action:{type:'string',enum:['open','create','state','read','find','reveal','replace','undo','redo','close'],required:true},
+    description:'管理会话文稿。新稿 create(path,text) 不覆盖旧稿，已有稿 open(path)。当前文件或引文不明时用 state 取路径、选文和行号。正文用返回的 file_path 调用宿主 read(offset,limit) 与 edit 精确替换。局部改稿已有原文就直接改，缺上下文只读目标附近，避免逐段扫描。只改委托处，读过不代表可以改，重复匹配无法消歧就问。原生单行截断时可用 longText(offset 从0起，按返回的 next 续读)。全文审阅可通读分页，多处修改或整篇重写按委托执行。仅讨论不写。reveal 用 query+occurrence、paragraph(从1起，-1末段)或 target 展示。需跟随手改的选区或保留排版标记时用 replace(target,text)，mode 可 before/after。undo/redo 撤销重做，close 保存后收起。失败停止并报告，勿换工具重试。',
+    parameters:{action:{type:'string',enum:['open','create','state','longText','reveal','replace','undo','redo','close'],required:true},
       path:{type:'string'},target:{type:'string'},query:{type:'string'},paragraph:{type:'integer'},occurrence:{type:'integer'},
       offset:{type:'integer'},mode:{type:'string',enum:['before','after','replace']},text:{type:'string'}},
     output:{schema:{type:'string'},render:(_,text)=>[{type:'text',text}]},
     execute(args,{agent}) {
       const sid = agent?.session?.id
-      if (!sid || pending.has(sid)) return '编辑器忙或无会话'
-      return new Promise(resolve=>{
-        const id = randomUUID()
-        function finish(message) {
-          clearTimeout(timer)
-          pending.delete(sid)
-          resolve(message)
-        }
-        const timer=setTimeout(()=>finish((pending.get(sid)?.claimed?'编辑器已接单但未确认结果':'当前会话没有编辑器接单')+'，停止并报告，勿重复操作或用代码代写。'),30000)
-        pending.set(sid,{id,args,finish})
-      })
+      if(failed.has(agent?.session) && ['create','replace','undo','redo'].includes(args.action))return '上次操作失败，请停止并报告'
+      return enqueue(sid,args)
     }
   })))
   ctx.effect(()=>ctx.webServer.register({
@@ -75,7 +87,17 @@ export function apply(ctx) {
           if(body.length>6500000) return res.writeHead(413).end()
         }
         const data=JSON.parse(body)
-        const job=pending.get(data.sessionId)
+        const sid=data.sessionId
+        if(data.owner && ['poll','claim','ack'].includes(data.action)) {
+          const peers=windows.get(sid)??new Map(), now=Date.now()
+          for(const [id,w] of peers)if(now-w.at>5000)peers.delete(id)
+          if(data.current)peers.set(data.owner,{at:now,path:data.current,owner:data.owner,epoch:data.epoch})
+          else peers.delete(data.owner)
+          if(peers.size){windows.set(sid,peers);active.set(sid,{...peers.values().next().value,peers:[...peers.values()]})}
+          else {windows.delete(sid);active.delete(sid)}
+        }
+        const job=pending.get(sid)
+        if(job?.owner && data.owner!==job.owner && ['poll','claim','ack'].includes(data.action))return send({})
         if(data.action==='last') {
           const session=ctx.sessions.get(data.sessionId)
           let events
@@ -100,13 +122,15 @@ export function apply(ctx) {
           return send({})
         }
         if(data.action==='poll') {
-          if(!job || job.claimed) return send({})
+          if(!job || job.claimed || (job.owner && job.owner!==data.owner)) return send({})
+          if(!job.owner)job.owner=data.owner
           return send({id:job.id,args:job.args})
         }
         // Only a live pane may take ownership. Retrying poll cannot replay a write.
         if(data.action==='claim') {
           if(!job || job.id!==data.id || job.claimed) return send({claimed:false})
           job.claimed=true
+          job.owner=data.owner
           return send({claimed:true})
         }
         if(data.action==='ack') {
