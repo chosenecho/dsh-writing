@@ -1,4 +1,4 @@
-# 一起写作 · Write Together · dsh-writing 0.3.9
+# 一起写作 · Write Together · dsh-writing 0.3.11
 
 开发与测试请先看[产品设计与行为规范](docs/product-design.md)，按涉及的写作场景核对改动。
 
