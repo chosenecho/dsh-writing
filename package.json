@@ -3,8 +3,8 @@
   "name": "dsh-writing",
   "version": "0.3.8",
   "description": "A standalone writing editor plugin for DeepSeek Harness",
-  "repository": "github:ChosenEcho/dsh-writing",
-  "homepage": "https://github.com/ChosenEcho/dsh-writing",
+  "repository": "github:ChosenEcho/write-together",
+  "homepage": "https://github.com/ChosenEcho/write-together",
   "type": "module",
   "exports": {
     ".": "./index.mjs",

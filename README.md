@@ -1,4 +1,4 @@
-# 文稿编辑器 · dsh-writing 0.3.8
+# 一起写作 · Write Together · dsh-writing 0.3.8
 
 DeepSeek Harness 自研插件。直接在会话里说「帮我写一篇关于父亲的文章」，接着说「把第二次写到父亲背影的地方给我看看」「这里改得克制一点」「撤销」「重做」。也可直接编辑或选中文字，点击松开鼠标处附近的「引用文本」。输入框预览最多 16 个字符，发送时保留完整选文，定位标识留在编辑器内。无需安装 Explore。
 
@@ -44,6 +44,6 @@ Harness 原生读写在对话期间继续提供。原生文件操作开始时，
 
 安装上述依赖后，在仓库根目录运行 `node --test plugins/dsh-writing/*.test.mjs`。此前算力机 Harness Web 0.3.0-rc.2 的隔离复验使用模拟模型，检查普通问候、写作、话题切换三阶段的实际工具清单。在长稿第二处重复句上复验滚动、高亮、焦点保留、查询可见段落、读取末段、局部替换、撤销和重做。真实模型自主操作和桌面端另验。
 
-Harness 原生工具改造的实现计划和本地验证范围见[项目实施计划](https://github.com/ChosenEcho/llm-educative-competence/blob/main/docs/writing-native-tools-plan-2026-12-17.md)与[验证记录](https://github.com/ChosenEcho/llm-educative-competence/blob/main/docs/writing-native-tools-progress-2026-12-18.md)。
+Harness 原生工具改造的实现计划和本地验证范围见[项目实施计划](https://github.com/ChosenEcho/try-together/blob/main/docs/writing-native-tools-plan-2026-12-17.md)与[验证记录](https://github.com/ChosenEcho/try-together/blob/main/docs/writing-native-tools-progress-2026-12-18.md)。
 
-原生工具改造的计划与本地验证范围见[项目实施计划](https://github.com/ChosenEcho/llm-educative-competence/blob/main/docs/writing-native-tools-plan-2026-12-17.md)与[验证记录](https://github.com/ChosenEcho/llm-educative-competence/blob/main/docs/writing-native-tools-progress-2026-12-18.md)。改造当前尚未部署，真实模型自主工具选择和完整宿主仍待验证。
+原生工具改造的计划与本地验证范围见[项目实施计划](https://github.com/ChosenEcho/try-together/blob/main/docs/writing-native-tools-plan-2026-12-17.md)与[验证记录](https://github.com/ChosenEcho/try-together/blob/main/docs/writing-native-tools-progress-2026-12-18.md)。改造当前尚未部署，真实模型自主工具选择和完整宿主仍待验证。
