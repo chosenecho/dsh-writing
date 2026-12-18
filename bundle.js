@@ -452,8 +452,11 @@ var WritingMarkdown=(()=>{var Yn=Object.defineProperty;var rf=Object.getOwnPrope
           if(r.start===r.end && r.start===a && b===a) r.end=c
           else if(b<=r.start){r.start+=c-b;r.end+=c-b}
           else if(a<r.end){
-            r.start=Math.min(a,r.start)
-            r.end=Math.max(c,r.end+c-b)
+            // A local request cannot acquire text from outside its original span.
+            if(a<r.start || b>r.end || (a===r.start && b===r.end && c===a)) {
+              targets.delete(r.target)
+              if(focus===r) focus=null
+            } else r.end+=c-b
           }
         }
         const inserted=text.slice(a,c)
@@ -461,7 +464,8 @@ var WritingMarkdown=(()=>{var Yn=Object.defineProperty;var rf=Object.getOwnPrope
         for(let i=cursor-1;i>=0;i--) {
           const h=history[i]
           if(b<=h.start && a<h.start) h.start+=c-b
-          else if(a>=h.start+h.after.length && h.after.length) {
+          // A deletion leaves a zero-width anchor. Only edits strictly past it are disjoint.
+          else if(a>=h.start+h.after.length && a>h.start) {
             a+=h.before.length-h.after.length
             b+=h.before.length-h.after.length
           } else if(h.native && a>h.start && b<h.start+h.after.length) {
@@ -782,8 +786,36 @@ var WritingMarkdown=(()=>{var Yn=Object.defineProperty;var rf=Object.getOwnPrope
         }
         if(path && !state.path && !state.busy) return open('read',path,'',false)
       }
-      const model={restore,refresh,recoverStash,discardStash,flushStash,close(){epoch++;focus=null;try{sessionStorage.setItem('writing-hidden:'+sessionId,'1')}catch{};flushStash();set({mark:null});void save()},call,run,quote,open,save,
-        manual,select,set,bind(v){view=v},epoch:()=>epoch,
+      async function close(reopen) {
+        const closing=++epoch, path=state.path, composing=state.composing
+        focus=null
+        flushStash()
+        set({mark:null,selected:false})
+        // The host commits tab removal synchronously. Restore only this close's draft.
+        if(composing) {
+          clearTimeout(timer)
+          await Promise.resolve()
+        }
+        else await save()
+        if(epoch!==closing || state.path!==path) return
+        if(composing || state.dirty || state.nativeConflict || state.composing) {
+          try {sessionStorage.removeItem('writing-hidden:'+sessionId)} catch {}
+          if(composing) set({status:'输入法尚未完成，请核对正文后再关闭',error:true})
+          if(reopen) {
+            try {await reopen()}
+            catch {set({status:'未能重新展开，请打开写作检查草稿',error:true})}
+          }
+          return
+        }
+        try {sessionStorage.setItem('writing-hidden:'+sessionId,'1')} catch {}
+      }
+      function bind(v) {
+        // An unmounted input may never receive compositionend. The replacement starts idle.
+        if(v && !view && state.composing) set({composing:false})
+        view=v
+      }
+      const model={restore,refresh,recoverStash,discardStash,flushStash,close,call,run,quote,open,save,
+        manual,select,set,bind,epoch:()=>epoch,
         history:action=>run({action},()=>{}),
         snapshot:()=>state,subscribe:fn=>{listeners.add(fn);return ()=>listeners.delete(fn)}}
       editors.set(sessionId,model)
@@ -1059,7 +1091,7 @@ var WritingMarkdown=(()=>{var Yn=Object.defineProperty;var rf=Object.getOwnPrope
 
       ctx.effect(()=>ctx.sidebarRightTabs.register({id:key,kind,title:()=> '写作',keepMounted:true,
         guide:[{id:'writing',order:40,title:()=> '写作',description:()=> '打开写作编辑器，继续当前文稿',icon}]}))
-      ctx.effect(()=>ctx.sidebarRight.registerCloseHandler(kind,sid=>editors.get(sid)?.close()))
+      ctx.effect(()=>ctx.sidebarRight.registerCloseHandler(kind,sid=>{void editors.get(sid)?.close(()=>show(sid))}))
       function slot(name,attrs,component) {
         ctx.effect(()=>ctx.slots.inject(name,()=>ctx.slots.register({name,...attrs},component)))
       }

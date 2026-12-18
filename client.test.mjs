@@ -34,6 +34,56 @@ test('Markdown and plain text share the host-styled quote action',()=>{
 })
 
 const create=text=>({action:'create',path:'父亲.md',text})
+test('crossing either boundary invalidates the pending local target without broadening it',async()=>{
+  for(const text of ['全新手稿','新开头丙丁戊','甲乙新结尾','甲丁戊']){
+    const {m,files}=fixture()
+    await m.run(create('甲乙丙丁戊'))
+    const {target}=await m.run({action:'reveal',query:'乙丙'})
+    m.manual(text)
+    await m.save()
+    assert.equal((await m.run({action:'state'})).target,undefined)
+    assert.equal((await m.run({action:'replace',target,text:'AI'})).success,false)
+    assert.equal(files.get('父亲.md'),text)
+  }
+})
+test('deletion undo and redo keep later edits on both sides and earlier history',async()=>{
+  const {m,files}=fixture()
+  await m.run(create('甲中乙尾'))
+  await m.run({action:'replace',query:'尾',text:'末'})
+  await m.run({action:'replace',query:'中',text:''})
+  m.manual('甲乙末新结尾')
+  m.manual('前甲乙末新结尾')
+  for(const [action,expected] of [['undo','前甲中乙末新结尾'],['undo','前甲中乙尾新结尾'],['redo','前甲中乙末新结尾'],['redo','前甲乙末新结尾']]){
+    assert.ok((await m.run({action})).success)
+    assert.equal(files.get('父亲.md'),expected)
+  }
+  m.manual('前甲改乙末新结尾')
+  assert.equal((await m.run({action:'undo'})).success,false)
+})
+test('manual close restores a failed save or composing draft, never a successful save',async()=>{
+  const env={fail:true}, {m,files}=fixture(env)
+  await m.run(create('原文'))
+  let shown=0
+  const reopen=()=>{shown++}
+  m.manual('新稿')
+  await m.close(reopen)
+  assert.equal(shown,1)
+  assert.equal(m.snapshot().dirty,true)
+  assert.equal(m.snapshot().status,'offline')
+  assert.equal(env.storage.size,1)
+  env.fail=false
+  m.set({composing:true})
+  await m.close(reopen)
+  assert.equal(shown,2)
+  assert.equal(files.get('父亲.md'),'原文')
+  m.bind(null)
+  m.bind({visible:()=>true})
+  assert.equal(m.snapshot().composing,false)
+  assert.equal(m.snapshot().dirty,true)
+  await m.close(reopen)
+  assert.equal(shown,2)
+  assert.equal(files.get('父亲.md'),'新稿')
+})
 test('native read saves pending text and native edit enters undo history',async()=>{
   const {m,files}=fixture()
   await m.run(create('前文\n旧定义\n后文'))
