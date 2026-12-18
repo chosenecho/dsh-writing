@@ -65,7 +65,10 @@ window.__ModuleLoader__.load({
       }
       async function call(action,data={}) {
         const response=await fetch('/ka-writing',{method:'POST',headers:{'Content-Type':'application/json','X-KA-Writing':'1'},
-          body:JSON.stringify({sessionId,action,owner,current:state.path,epoch,...data}),signal:AbortSignal.timeout(10000)}).catch(e=>{
+          body:JSON.stringify({sessionId,action,owner,current:state.path,epoch,...data,
+            ...(['poll','claim','ack'].includes(action) && {visible:!!view?.visible(),dirty:!!state.dirty,
+              conflict:!!state.nativeConflict,selection:state.selected?[state.selected.start,state.selected.end]:undefined})}),
+          signal:AbortSignal.timeout(10000)}).catch(e=>{
             if(e.name==='TypeError'||e.name==='TimeoutError')throw Error('连接失败，请检查文稿保存状态')
             throw e
           })
