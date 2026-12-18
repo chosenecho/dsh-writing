@@ -830,7 +830,7 @@ var WritingMarkdown=(()=>{var Yn=Object.defineProperty;var rf=Object.getOwnPrope
     // Quote insertion and rendering still use the host inputActions.insertQuote API.
     function QuoteAction({anchor,disabled,onClick}) {
       return h('div',{ref:anchor,className:'ka-writing-quote',style:{position:'absolute',zIndex:2,visibility:'hidden'}},
-        h('button',{type:'button',disabled,'aria-label':'引用文本',onPointerDown:e=>e.preventDefault(),onClick},'引用文本'))
+        h('button',{type:'button',className:'ka-writing-quote-action',disabled,'aria-label':'引用文本',onPointerDown:e=>e.preventDefault(),onClick},'引用文本'))
     }
     function Toolbar({m,s}) {
       const locked=s.busy||s.composing
@@ -1011,10 +1011,11 @@ var WritingMarkdown=(()=>{var Yn=Object.defineProperty;var rf=Object.getOwnPrope
       const edge=s.selected && (area.current?.selectionDirection==='backward'?s.selected.start:s.selected.end-1)
       return h('section',{className:'kw-pane','aria-label':'写作工作区'},
         h('style',null,`
-.kw-pane button:not(.dd-swatch){font:inherit;border-radius:9px;cursor:pointer;color:inherit;border:0;background:transparent}
-.kw-pane button:not(.dd-swatch):enabled:hover{background:var(--dsw-alias-interactive-bg-hover)}
-.kw-pane button:disabled{cursor:default;opacity:.5}
-.kw-pane :is(button,input):focus-visible{outline:2px solid var(--dsw-alias-label-secondary);outline-offset:-2px}
+          /* The quote action follows Harness message-quotes, not the pane's rounded buttons. */
+          .kw-pane button:not(.dd-swatch):not(.ka-writing-quote-action){font:inherit;border-radius:9px;cursor:pointer;color:inherit;border:0;background:transparent}
+          .kw-pane button:not(.dd-swatch):not(.ka-writing-quote-action):enabled:hover{background:var(--dsw-alias-interactive-bg-hover)}
+          .kw-pane button:not(.ka-writing-quote-action):disabled{cursor:default;opacity:.5}
+          .kw-pane :is(button,input):not(.ka-writing-quote-action):focus-visible{outline:2px solid var(--dsw-alias-label-secondary);outline-offset:-2px}
 .kw-pane .kw-start input{box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-1);color:inherit;font:inherit;padding:8px 12px;width:100%;height:40px}
 .kw-pane :is(.kw-primary):not(.dd-swatch){background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-inverted);padding:0 16px;min-height:36px;font-weight:500}
 .kw-pane :is(.kw-primary):not(.dd-swatch):hover:enabled{background:var(--dsw-alias-button-primary-hover)}

@@ -25,12 +25,24 @@ test('Markdown and plain text share the host-styled quote action',()=>{
   const source=readFileSync(new URL('./client.js',import.meta.url),'utf8')
   assert.equal(source.split('h(QuoteAction,').length-1,2)
   assert.ok(source.includes("'aria-label':'引用文本'"))
+  assert.ok(source.includes("className:'ka-writing-quote-action'"))
   assert.ok(source.includes('var(--dsw-alias-button-floating-fill)'))
   assert.ok(source.includes('var(--dsw-alias-button-floating-hover)'))
   assert.equal(source.split('disabled:s.busy||s.composing,').length-1,2)
   assert.ok(source.includes("item('撤销 AI 修改'"))
   assert.ok(source.includes('white-space:nowrap'))
   assert.ok(!source.includes("},'引用到对话'"))
+  // Pane-wide button defaults used to override the quote button's font, radius,
+  // hover fill and focus ring because their selectors were more specific.
+  for(const selector of [
+    '.kw-pane button:not(.dd-swatch):not(.ka-writing-quote-action){',
+    '.kw-pane button:not(.dd-swatch):not(.ka-writing-quote-action):enabled:hover{',
+    '.kw-pane button:not(.ka-writing-quote-action):disabled{',
+    '.kw-pane :is(button,input):not(.ka-writing-quote-action):focus-visible{',
+  ]) assert.ok(source.includes(selector),selector)
+  assert.match(source,/\.ka-writing-quote button\{\s+color:var\(--dsw-alias-label-primary\);font:var\(--dsw-font-xs-13\);/)
+  assert.ok(source.includes('.ka-writing-quote button:focus-visible{background:var(--dsw-alias-button-floating-hover)}'))
+  assert.ok(source.includes('.ka-writing-quote button:hover:not(:disabled){background:var(--dsw-alias-button-floating-hover)}'))
 })
 
 const create=text=>({action:'create',path:'父亲.md',text})
