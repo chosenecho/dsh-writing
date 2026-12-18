@@ -500,8 +500,14 @@ var WritingMarkdown=(()=>{var Yn=Object.defineProperty;var rf=Object.getOwnPrope
         if(!state.path) throw Error('未打开文稿')
         let start,before,after
         if(action==='replace') {
-          if(!args.target || typeof args.text!=='string') throw Error('需要有效目标与替换文字')
-          const r=locate({target:args.target})
+          if(typeof args.text!=='string') throw Error('需要有效目标与替换文字')
+          const {target,query,occurrence}=args
+          if(query!==undefined || occurrence!==undefined) {
+            if(target!==undefined || !query || typeof query!=='string' ||
+               (occurrence!==undefined && (!Number.isSafeInteger(occurrence) || occurrence<1)))
+              throw Error('请单独指定精确原文和有效序号')
+          } else if(!target) throw Error('需要有效目标与替换文字')
+          const r=locate({target,query,occurrence})
           start=args.mode==='after'?r.end:r.start
           before=args.mode==='before'||args.mode==='after'?'':state.text.slice(r.start,r.end)
           after=args.text.replace(/\r\n?/g,'\n')

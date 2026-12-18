@@ -374,3 +374,21 @@ test('external native read refreshes clean preview to actual bytes',async()=>{
  assert.equal(m.snapshot().text,'读取前的外部更新')
  assert.equal(m.snapshot().dirty,false)
 })
+
+test('replace only second literal match on one line and preserve undo',async()=>{
+ const {m,files}=fixture()
+ await m.run(create('自行车，自行车，自行车'))
+ assert.ok((await m.run({action:'replace',query:'自行车',occurrence:2,text:'摩托车'})).success)
+ assert.equal(files.get('父亲.md'),'自行车，摩托车，自行车')
+ await m.run({action:'undo'})
+ assert.equal(files.get('父亲.md'),'自行车，自行车，自行车')
+})
+test('ambiguous, stale or invalid selectors cannot write',async()=>{
+ for(const args of [{},{occurrence:0},{occurrence:-1},{occurrence:3},{occurrence:1.5},{query:''},{query:'不存在'},{target:'stale',occurrence:2}]){
+  const {m,files}=fixture()
+  await m.run(create('甲甲'))
+  const result=await m.run({action:'replace',query:'甲',text:'乙',...args})
+  assert.ok(!result.success)
+  assert.equal(files.get('父亲.md'),'甲甲')
+ }
+})

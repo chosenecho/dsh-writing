@@ -60,9 +60,9 @@ export function apply(ctx) {
   ctx.on('dispose',()=>{for (const job of pending.values()) job.finish('插件已关闭')})
   ctx.effect(()=>ctx.tools.register(defineTool({
     name:'writing_editor',host:'independent',
-    description:'管理会话文稿。新稿 create(path,text) 不覆盖旧稿，已有稿 open(path)。当前文件或引文不明时用 state 取路径、选文和行号。正文用返回的 file_path 调用宿主 read(offset,limit) 与 edit 精确替换。局部改稿已有原文就直接改，缺上下文只读目标附近，避免逐段扫描。只改委托处，读过不代表可以改，重复匹配无法消歧就问。原生单行截断时可用 longText(offset 从0起，按返回的 next 续读)。全文审阅可通读分页，多处修改或整篇重写按委托执行。仅讨论不写。reveal 用 query+occurrence、paragraph(从1起，-1末段)或 target 展示。需跟随手改的选区或保留排版标记时用 replace(target,text)，mode 可 before/after。undo/redo 撤销重做，close 保存后收起。失败停止并报告，勿换工具重试。',
+    description:'管理会话文稿。新稿 create(path,text) 不覆盖旧稿，已有稿 open(path)。当前文件或引文不明时用 state 取路径、选文和行号。局部改稿优先用返回的 file_path 调 Harness 原生 grep 在该文件定位（第 N 处按文序数匹配），按需 read(offset,limit) 取目标附近几行，用原生 edit(old_string,new_string) 带最少的唯一上下文只改指定处。局部任务避免无范围 read、逐段扫描和重复核对。读过不代表可以改，目标不明先问。原生单行截断时可用 longText(offset 从0起，按返回的 next 续读)。全文审阅可通读分页，多处修改或整篇重写按委托执行。仅讨论不写。reveal 用 query+occurrence、paragraph(从1起，-1末段)或 target 展示。原生编辑难以区分的重复文本可用 replace(query,occurrence,text) 直接改第 N 处。跟随手改选区或保留排版标记用 replace(target,text)，mode 可 before/after。undo/redo 撤销重做，close 保存后收起。失败停止并报告，勿换工具重试。',
     parameters:{action:{type:'string',enum:['open','create','state','longText','reveal','replace','undo','redo','close'],required:true},
-      path:{type:'string'},target:{type:'string'},query:{type:'string'},paragraph:{type:'integer'},occurrence:{type:'integer'},
+      path:{type:'string'},target:{type:'string',description:'仅填编辑器返回的目标 ID，原文填 query。与 query 二选一。'},query:{type:'string',description:'精确原文，重复时用 occurrence 指定第几处（从 1 起）'},paragraph:{type:'integer'},occurrence:{type:'integer'},
       offset:{type:'integer'},mode:{type:'string',enum:['before','after','replace']},text:{type:'string'}},
     output:{schema:{type:'string'},render:(_,text)=>[{type:'text',text}]},
     execute(args,{agent}) {
