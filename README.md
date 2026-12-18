@@ -44,8 +44,6 @@ Harness 原生读写在对话期间继续提供。原生文件操作开始时，
 
 前端入口为生成的 bundle.js。修改 client.js 或 markdown 下的模块后，在插件的 markdown 目录运行 `npm ci --ignore-scripts` 和 `node build.mjs`。构建时打包 CodeMirror、Lezer 及依赖的许可声明。运行时无需联网加载编辑器。
 
-在本仓库根目录运行 `npm test`，详见[测试约定](TESTING.md)。此前算力机 Harness Web 0.3.0-rc.2 的隔离复验使用模拟模型，检查普通问候、写作、话题切换三阶段的实际工具清单。在长稿第二处重复句上复验滚动、高亮、焦点保留、查询可见段落、读取末段、局部替换、撤销和重做。真实模型自主操作和桌面端另验。
+在本仓库根目录运行 `npm test`，它会先安装 `markdown/` 的依赖。复验长稿时，定位第二处重复句，检查滚动、高亮、焦点、局部替换和撤销。真实模型自主选工具与桌面端交互需单独验证。
 
-Harness 原生工具改造的实现计划和本地验证范围见[项目实施计划](https://github.com/ChosenEcho/try-together/blob/main/docs/writing-native-tools-plan-2026-12-17.md)与[验证记录](https://github.com/ChosenEcho/try-together/blob/main/docs/writing-native-tools-progress-2026-12-18.md)。
-
-原生工具改造的计划与本地验证范围见[项目实施计划](https://github.com/ChosenEcho/try-together/blob/main/docs/writing-native-tools-plan-2026-12-17.md)与[验证记录](https://github.com/ChosenEcho/try-together/blob/main/docs/writing-native-tools-progress-2026-12-18.md)。改造当前尚未部署，真实模型自主工具选择和完整宿主仍待验证。
+按[统一测试约定](https://github.com/ChosenEcho/try-together/blob/main/docs/testing.md)准备环境后，在同级 `try-together` 仓库运行 `python -B testkit/tt.py test writing --level L2-L3`，复验[宿主场景](tests/scenarios/)。L3 使用剧本模型。发布前核对[写作发布清单](RELEASING.md)。
