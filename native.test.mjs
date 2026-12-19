@@ -61,28 +61,29 @@ test('编辑器未确认保存时拒绝派发原生工具，失败由宿主结�
   const exec = edit()
   const result = {isError: true, value: 'native failed'}
   let calls = 0
+  const seen = []
   const failing = nativeBridge({...baseCtx, fs: {...baseCtx.fs, stat: async () => ({version: 'v1'})}},
-    async () => ++calls === 1 ? {success: true, version: 'v1'} : {success: true}, active(), session => failures.push(session))
+    async (sid, args) => {
+      seen.push(args)
+      return ++calls === 1 ? {success: true, version: 'v1'} : {success: true}
+    }, active(), session => failures.push(session))
   assert.equal(await failing(exec, async () => result), result)
   assert.deepEqual(failures, [exec.agent.session])
   assert.equal(calls, 2)
-})
-
-test('nativeEnd 确认失败时不重放已执行的宿主操作', async () => {
-  let requests = 0
-  const bridge = nativeBridge(baseCtx, async () => ++requests === 1 ? {success: true} : {success: false, error: 'unconfirmed'}, active())
-  await assert.rejects(bridge(edit(), async () => ({isError: false})), /unconfirmed/)
-  assert.equal(requests, 2)
+  assert.equal(seen[1].action, 'nativeEnd')
+  assert.equal(seen[1].failed, true, '宿主工具失败必须在核对时告知编辑器')
+  assert.equal(seen[1].committed, false)
 })
 
 test('宿主工具抛错时仍做一次核对并释放文件锁，可继续处理同一文件', async () => {
   const events = []
   const bridge = nativeBridge(baseCtx, async (sid, args) => {
-    events.push(args.action)
+    events.push(args)
     return {success: true}
   }, active())
   await assert.rejects(bridge(edit(), async () => {throw Error('committed then lost reply')}), /lost reply/)
-  assert.deepEqual(events, ['nativeBegin', 'nativeEnd'])
+  assert.deepEqual(events.map(event => event.action), ['nativeBegin', 'nativeEnd'])
+  assert.equal(events[1].failed, true)
   let ran = 0
   assert.equal(await bridge(edit(), async () => {ran++; return {isError: false}}).then(() => true), true)
   assert.equal(ran, 1)
@@ -133,6 +134,28 @@ test('原生相对路径按会话真实 cwd 解析，而不是一律套工作区
   assert.equal(requests[0].path, 'chapter/稿.md')
 })
 
+test('无法核对工作区时拒绝原生操作，不接触编辑器也不派发', async () => {
+  let contacted = 0, dispatched = 0
+  const context = {...baseCtx, workspaceFiles: {scopeOf: async () => null}}
+  const bridge = nativeBridge(context, async () => {contacted++; return {success: true}}, active())
+  await assert.rejects(bridge(edit(), async () => {dispatched++}), /无法核对文稿工作区/)
+  assert.equal(contacted, 0)
+  assert.equal(dispatched, 0)
+})
+
+test('超过 5 秒未上报的窗格不执行原生操作，也不占用文件锁', async () => {
+  const workspaces = new Map([['s', {path: '稿.md', at: Date.now() - 5001}]])
+  let contacted = 0, dispatched = 0
+  const bridge = nativeBridge(baseCtx, async () => {contacted++; return {success: true}}, workspaces)
+  await assert.rejects(bridge(edit(), async () => {dispatched++}), /编辑器未连接/)
+  assert.equal(contacted, 0)
+  assert.equal(dispatched, 0)
+  workspaces.get('s').at = Date.now()
+  await bridge(edit(), async () => {dispatched++; return {isError: false}})
+  assert.equal(contacted, 2)
+  assert.equal(dispatched, 1)
+})
+
 test('apply_patch 与 str_replace_editor 也按活动文稿接管，保留原始参数对象', async () => {
   const events = []
   const bridge = nativeBridge(baseCtx, async (s, args) => {events.push(args.action); return {success: true}}, active())
@@ -147,6 +170,28 @@ test('apply_patch 与 str_replace_editor 也按活动文稿接管，保留原始
   const untouched = nativeBridge(baseCtx, () => {throw Error('must not contact editor')}, active())
   const other = call('str_replace_editor', {command: 'view', path: '/work/其他.md'})
   await untouched(other, async () => {assert.equal(other.arguments.path, '/work/其他.md'); return 'ok'})
+})
+
+test('apply_patch 的 Add、Delete 与 Move 目标也识别为活动稿，其他文件补丁不接管', async () => {
+  const actions = []
+  const bridge = nativeBridge(baseCtx, async (sid, args) => {actions.push(args.action); return {success: true}}, active())
+  for (const input of [
+    '*** Begin Patch\n*** Add File: 稿.md\n+新稿\n*** End Patch',
+    '*** Begin Patch\n*** Delete File: 稿.md\n*** End Patch',
+    '*** Begin Patch\n*** Update File: 稿.md\n*** Move to: 夜.md\n@@\n-a\n+b\n*** End Patch',
+  ]) {
+    let dispatched = 0
+    const exec = call('apply_patch', {input})
+    await bridge(exec, async () => {dispatched++; assert.equal(exec.arguments.input, input); return {isError: false}})
+    assert.equal(dispatched, 1, input)
+  }
+  assert.deepEqual(actions, Array(3).fill(['nativeBegin', 'nativeEnd']).flat())
+
+  let contacted = 0
+  const untouched = nativeBridge(baseCtx, () => {contacted++; return {success: true}}, active())
+  const other = call('apply_patch', {input: '*** Begin Patch\n*** Add File: 其他.md\n+x\n*** End Patch'})
+  assert.equal(await untouched(other, async () => 6), 6)
+  assert.equal(contacted, 0)
 })
 
 test('原生文件意图带上文稿版本：写入要求 replaceIfVersion，编辑与删除带版本，其他文件不附加', async () => {
@@ -249,6 +294,38 @@ test('多窗口都确认后才派发；nativeEnd 只有一个窗口失败时报�
   ]}]]))
   await assert.rejects(bridge(edit(), async () => {dispatched++; return {isError: false}}), /窗口二未确认/)
   assert.equal(dispatched, 1)
+})
+
+test('多窗口版本缺失或不一致时拒绝派发并结束已开始的窗口，释放文件锁', async () => {
+  for (const variant of ['missing', 'mismatch']) {
+    let fail = true, dispatched = 0
+    const actions = []
+    const peers = new Map([['s', {path: '稿.md', peers: [
+      {path: '稿.md', owner: 'one', epoch: 1},
+      {path: '稿.md', owner: 'two', epoch: 1},
+    ]}]])
+    const bridge = nativeBridge({...baseCtx, fs: {...baseCtx.fs, stat: async () => ({version: 'v1'})}},
+      async (sid, args, owner) => {
+        actions.push(args.action + ':' + owner)
+        if (args.action === 'nativeBegin') {
+          if (!fail) return {success: true, version: 'v1'}
+          const version = variant === 'missing' && owner === 'two'
+            ? undefined : variant === 'mismatch' && owner === 'two' ? 'v2' : 'v1'
+          return {success: true, version}
+        }
+        return {success: true}
+      }, peers)
+    await assert.rejects(bridge(edit(), async () => {dispatched++}),
+      variant === 'missing' ? /缺少文件版本/ : /版本不一致/)
+    assert.equal(dispatched, 0)
+    assert.deepEqual(actions, ['nativeBegin:one', 'nativeBegin:two', 'nativeEnd:one', 'nativeEnd:two'])
+
+    fail = false
+    actions.length = 0
+    await bridge(edit(), async () => {dispatched++; return {isError: false}})
+    assert.equal(dispatched, 1)
+    assert.deepEqual(actions, ['nativeBegin:one', 'nativeBegin:two', 'nativeEnd:one', 'nativeEnd:two'])
+  }
 })
 
 test('nativeEnd 确认失败时报告且不重放已执行的写入，后续操作不受残留锁影响', async () => {

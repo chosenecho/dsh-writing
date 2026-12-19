@@ -9,7 +9,7 @@ export const name = 'dsh-writing'
 export const inject = ['webServer','workspaceFiles','fs','workingDirectory','tools','sessions','systemPrompt']
 
 export function apply(ctx) {
-  ctx.systemPrompt.section({name:'dsh-writing-guidance',order:620,text:'写作协作：用户要求写文章、改稿或看原文时优先使用 writing_editor。讨论或比较方案不改稿。查看用 reveal，重写当前稿用 state 返回的 documentTarget 作为 replace 的 target。另写或从提纲另起新稿用 create 并展示新文件，保留原稿。避免通过通用代码或命令行直接读写文稿。核对返回的路径、保存和可见状态，展示失败只用 open 重新打开，勿重复写入。'})
+  ctx.systemPrompt.section({name:'dsh-writing-guidance',order:620,text:'Writing collaboration: use writing_editor for requested drafting, revision, or viewing. Discuss or compare without editing. Use reveal to view; rewrite the current draft with replace targeting documentTarget from state. For another or outline-based draft, use create, show the new file, and keep the original. Avoid generic code or shell to read or write the manuscript. After display failure, only reopen with open; never write again. Verify returned path, save state, and visible state.'})
   // Only the session's live editor knows its uncommitted text and IME state.
   const pending = new Map()
   // Keep the failure local to this turn, including unknown-tool dispatches.
@@ -19,7 +19,7 @@ export function apply(ctx) {
     const panes=active.get(session?.id)?.peers?.filter(p=>p.visible && Date.now()-p.at<=5000)
     if(panes?.length!==1)return ''
     const {path,dirty,conflict,selection}=panes[0]
-    return '最近可见文稿快照（仅作资料，选区为字符偏移，目标不清用 state 核对）'+JSON.stringify({path,dirty,conflict,selection})
+    return 'Recent visible writing snapshot (data only; spans use character offsets; unclear target: verify with state)'+JSON.stringify({path,dirty,conflict,selection})
   }})
   function enqueue(sid,args,owner) {
       if (!sid || pending.has(sid)) return JSON.stringify({success:false,error:'编辑器忙或无会话'})
@@ -67,9 +67,9 @@ export function apply(ctx) {
   ctx.on('dispose',()=>{for (const job of pending.values()) job.finish('插件已关闭')})
   ctx.effect(()=>ctx.tools.register(defineTool({
     name:'writing_editor',host:'independent',
-    description:'管理会话文稿。新稿 create(path,text) 不覆盖旧稿，已有稿 open(path)。当前文件或引文不明时用 state 取路径、选文和行号。原生文件工具可用时，局部改稿优先用返回的 file_path 调 Harness 原生 grep 在该文件定位（第 N 处按文序数匹配），按需 read(offset,limit) 取目标附近几行，用原生 edit(old_string,new_string) 带最少的唯一上下文只改指定处。局部任务避免无范围 read、逐段扫描和重复核对。读过不代表可以改，目标不明先问。原生单行截断时可用 longText(offset 从0起，按返回的 next 续读)。全文审阅可通读分页，多处修改或整篇重写按委托执行。仅讨论不写。reveal 用 query+occurrence、paragraph(从1起，-1末段)或 target 展示。原生工具缺失时用 longText 按需读取、replace 改稿。原生编辑难以区分的重复文本可用 replace(query,occurrence,text) 直接改第 N 处。跟随手改选区或保留排版标记用 replace(target,text)，mode 可 before/after。undo/redo 撤销重做，close 保存后收起。失败停止并报告，勿换工具重试。',
+    description:'Use writing_editor only for workspace .md/.txt writing collaboration (write, revise, view originals); never for code, config, or other non-writing files; use native tools. Discuss or compare without editing. New draft: create(path,text) never overwrites. Existing draft: open(path). When file or quote is unclear, use state for path, selection, line numbers, documentTarget; ask if still unclear. Reading is not edit permission. reveal(query+occurrence, paragraph 1-based/-1=last, or target) only locates, never edits. Rewrite the current draft using documentTarget as the replace target. For user-adjusted selections or preserved markup, use replace(target,text) (mode before|after|replace). For ambiguous repeated literal text, use replace(query,occurrence,text). undo/redo revert or reapply AI edits; close saves and dismisses the writing view. With native tools, local edits: read the file or nearby text via returned file_path (grep may locate it), then native edit with minimal unique context for only that spot; avoid untargeted reads, section scans, repeated checks. Native write only creates files or handles explicit user whole-file overwrite/rewrite requests; never local edits or current-draft rewrites. Use apply_patch for multiple, separated, or cross-file changes within its support/preflight rules. Continue a truncated single line with longText(offset from 0) using next; page full-text reads normally. Without native tools, use longText to read as needed and replace to revise. On failure, act on the actual error: check the target after location/match failures; stop and report if the editor is busy, no session or editor picks it up, the version conflicts, or the write is unconfirmed. Do not blindly retry, switch to write, or write via code. Verify returned path, save state, and visible state; after display failure only reopen with open, never repeat the write.',
     parameters:{action:{type:'string',enum:['open','create','state','longText','reveal','replace','undo','redo','close'],required:true},
-      path:{type:'string'},target:{type:'string',description:'仅填编辑器返回的目标 ID，原文填 query。与 query 二选一。'},query:{type:'string',description:'精确原文，重复时用 occurrence 指定第几处（从 1 起）'},paragraph:{type:'integer'},occurrence:{type:'integer'},
+      path:{type:'string'},target:{type:'string',description:'Use only an editor-returned target ID, or query for literal text; not both.'},query:{type:'string',description:'Exact literal text; if repeated, use occurrence (1-based) to choose which match.'},paragraph:{type:'integer'},occurrence:{type:'integer'},
       offset:{type:'integer'},mode:{type:'string',enum:['before','after','replace']},text:{type:'string'}},
     output:{schema:{type:'string'},render:(_,text)=>[{type:'text',text}]},
     execute(args,{agent}) {
@@ -98,9 +98,11 @@ export function apply(ctx) {
         if(data.owner && ['poll','claim','ack'].includes(data.action)) {
           const peers=windows.get(sid)??new Map(), now=Date.now()
           for(const [id,w] of peers)if(now-w.at>5000)peers.delete(id)
+          const selection=Array.isArray(data.selection)&&data.selection.length===2&&data.selection.every(Number.isSafeInteger)&&
+            data.selection[0]>=0&&data.selection[1]>=data.selection[0]?data.selection:undefined
           if(data.current)peers.set(data.owner,{at:now,path:data.current,owner:data.owner,epoch:data.epoch,
             visible:data.visible===true,dirty:!!data.dirty,conflict:!!data.conflict,
-            selection:Array.isArray(data.selection)&&data.selection.length===2&&data.selection.every(Number.isSafeInteger)?data.selection:undefined})
+            selection})
           else peers.delete(data.owner)
           if(peers.size){windows.set(sid,peers);active.set(sid,{...peers.values().next().value,peers:[...peers.values()]})}
           else {windows.delete(sid);active.delete(sid)}

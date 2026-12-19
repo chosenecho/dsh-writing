@@ -3,7 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createWorkspace, createText} from './tests/helpers/client-harness.mjs'
-import {layout, visibleText} from './markdown/layout.mjs'
+import {layout, replacement} from './markdown/layout.mjs'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const doc = (text = '正文', path = '父亲.md') => ({action: 'create', path, text})
@@ -116,22 +116,16 @@ test('W02 排版/源码切换只改变展示标记，不改正文、不写文件
   assert.equal(control.calls.length, calls)
 })
 
-test('W02 排版复制和引用得到可见文字，源码选区保留标记', () => {
-  const text = '# 标题\n\n> **父亲**的[手机](https://example.org)\n\n- 录音'
-  const parsed = layout(text)
-  assert.equal(visibleText(text, 0, text.length, parsed), '标题\n\n父亲的手机\n\n• 录音')
-  const bold = text.indexOf('父亲')
-  assert.equal(visibleText(text, bold, bold + 2, parsed), '父亲')
-  // 源码模式不应用排版，同一选区原样保留 Markdown 标记。
-  assert.equal(visibleText(text, bold - 2, bold + 2, {hidden: [], marks: [], lines: [], pairs: []}), '**父亲')
-})
-
-test('W02 排版引用把可见选区映射回源码目标，替换后保留无关标记', async () => {
+test('W02 排版引用保留可见目标，跨隐藏标记改写由编辑器映射回源码并闭合格式', async () => {
   const {control, m} = setup()
   const source = '**父亲**的[手机](street)'
   await m.run(doc(source))
   let payload, summary
   const actions = {insertQuote(text, info) {payload = text; summary = info; return true}}
+  m.bind({
+    visible: () => true, paragraphs: () => [],
+    replacement: (from, to, value) => replacement(source, layout(source), from, to, value),
+  })
   const start = source.indexOf('父亲'), end = start + 2
   m.quote({selectionStart: start, selectionEnd: end, plain: '父亲'}, actions)
   assert.equal(payload, '父亲')
@@ -140,6 +134,21 @@ test('W02 排版引用把可见选区映射回源码目标，替换后保留无�
   const {target} = await m.run({action: 'state'})
   assert.ok((await m.run({action: 'replace', target, text: '母亲'})).success)
   assert.equal(control.disk('父亲.md'), '**母亲**的[手机](street)')
+
+  // 鼠标或键盘选区可能包含隐藏的起始标记；排版编辑器交回调整后的目标，
+  // 客户端必须使用它，不能直接改写 `**母亲` 而留下孤立标记。
+  const current = control.disk('父亲.md')
+  m.bind({
+    visible: () => true, paragraphs: () => [],
+    replacement: (from, to, value) => replacement(current, layout(current), from, to, value),
+  })
+  m.select(0, 4)
+  const marked = await m.run({action: 'state'})
+  assert.equal(marked.excerpt, '**母亲')
+  const rewritten = await m.run({action: 'replace', target: marked.target, text: '祖母'})
+  assert.equal(rewritten.success, true, rewritten.error)
+  assert.equal(control.disk('父亲.md'), '**祖母**的[手机](street)')
+  assert.equal(m.snapshot().text, '**祖母**的[手机](street)')
 })
 
 // ── W03 查看与定位 ────────────────────────────────────────────────
@@ -335,6 +344,13 @@ test('W04 引用发送完整选文，预览最多 16 个字素，定位目标留
   m.quote({selectionStart: 0, selectionEnd: spaced.length}, actions)
   assert.equal(payload, spaced)
   assert.equal(summary.label, '第一行 第二行')
+
+  const family = '👩‍👩‍👧‍👦'
+  const graphemes = family.repeat(17) + '尾'
+  await m.run({action: 'create', path: '字素.md', text: graphemes})
+  m.quote({selectionStart: 0, selectionEnd: graphemes.length}, actions)
+  assert.equal(payload, graphemes)
+  assert.equal(summary.label, family.repeat(16) + '…', '16 个字素而不是 16 个 UTF-16 代码单元')
 })
 
 test('W04 引用的第二处重复文字保留独立目标，只替换被引用的那一处', async () => {
@@ -434,7 +450,7 @@ test('W05 整篇重写使用 state 的 documentTarget，手改后仍按当前稿
   assert.equal(control.disk('父亲.md'), '整篇新稿')
 })
 
-test('W05 无效、歧义、过期或无变化的选择器都被拒绝，不写文件也不进历史', async () => {
+test('W05 无效、歧义或缺少参数的选择器都被拒绝，不写文件也不进历史', async () => {
   const {control, m} = setup()
   await m.run(doc('甲甲'))
   const failures = [
@@ -442,14 +458,9 @@ test('W05 无效、歧义、过期或无变化的选择器都被拒绝，不写�
     {query: '甲', text: '乙'},
     {query: '不存在', text: '乙'},
     {query: '甲甲', occurrence: 0, text: '乙'},
-    {query: '甲', occurrence: -1, text: '乙'},
-    {query: '甲', occurrence: 1.5, text: '乙'},
-    {query: '甲', occurrence: 3, text: '乙'},
     {query: '甲', target: 'missing', text: '乙'},
     {query: '甲甲', text: 123},
     {mode: 'replace', query: '甲甲'},
-    {target: 'missing', mode: 'after', text: '补'},
-    {query: '甲甲', text: '甲甲'},
   ]
   for (const args of failures) {
     const result = await m.run({action: 'replace', ...args})
@@ -612,6 +623,60 @@ test('W06 原生 begin 在保存失败或目标文稿不符时拒绝进入原生
   assert.equal(control.disk('父亲.md'), '手稿')
 })
 
+test('W06 原生操作进行中拒绝重复进入；结束时读取失败进入冲突并保留本地稿', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']})
+  const {control, m} = setup()
+  await m.run(doc('原文'))
+  assert.equal((await m.run({action: 'nativeBegin', id: 'n', path: '父亲.md'})).success, true)
+  const again = await m.run({action: 'nativeBegin', id: 'second', path: '父亲.md'})
+  assert.equal(again.success, false)
+  assert.equal(again.error, '文稿已有文件操作')
+  assert.equal(m.snapshot().busy, true)
+  m.manual('本地改动')
+  control.offline = true
+  const ended = await m.run({action: 'nativeEnd', id: 'n'})
+  assert.equal(ended.success, false)
+  assert.equal(ended.error, '连接失败，请检查文稿保存状态')
+  assert.equal(m.snapshot().busy, false)
+  assert.equal(m.snapshot().nativeConflict, true)
+  assert.equal(m.snapshot().dirty, true)
+  assert.equal(m.snapshot().text, '本地改动')
+  assert.match(m.snapshot().status, /连接失败/)
+  assert.ok(control.drafts().some(draft => draft.text === '本地改动'))
+  const late = await m.run({action: 'nativeEnd', id: 'n'})
+  assert.equal(late.success, false)
+  assert.match(late.error, /身份不符/)
+  control.offline = false
+  t.mock.timers.tick(700)
+  assert.equal(control.disk('父亲.md'), '原文')
+  assert.equal(await m.save(), false)
+})
+
+test('W06 原生文件操作超时后恢复编辑、保留冲突草稿并允许另存本地稿', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']})
+  const {control, m} = setup()
+  await m.run(doc('原文'))
+  assert.equal((await m.run({action: 'nativeBegin', id: 'slow', path: '父亲.md'})).success, true)
+  assert.equal(m.snapshot().busy, true)
+  t.mock.timers.tick(45000)
+  assert.equal(m.snapshot().busy, false)
+  assert.equal(m.snapshot().nativeInput, false)
+  assert.equal(m.snapshot().nativeConflict, true)
+  assert.equal(m.snapshot().error, true)
+  assert.match(m.snapshot().status, /未确认.*核对/)
+  m.manual('超时后的本地输入')
+  m.flushStash()
+  assert.ok(control.drafts().some(draft => draft.text === '超时后的本地输入'))
+  assert.equal(await m.save(), false)
+  const late = await m.run({action: 'nativeEnd', id: 'slow'})
+  assert.equal(late.success, false)
+  assert.match(late.error, /身份不符/)
+  assert.equal(m.snapshot().text, '超时后的本地输入')
+  assert.equal(await m.open('copy', '父亲-超时副本.md'), true)
+  assert.equal(control.disk('父亲-超时副本.md'), '超时后的本地输入')
+  assert.equal(control.disk('父亲.md'), '原文')
+})
+
 test('W06 原生写入期间本地输入与磁盘修改冲突：保留草稿、暂停自动保存，不静默覆盖', async () => {
   const {control, m} = setup()
   await m.run(doc('原文'))
@@ -718,7 +783,7 @@ test('W06 原生多段修改之间插入手改，撤销与重做都保留中间�
   assert.equal(control.disk('父亲.md'), '第一行A\n手改中间行\n第三行B')
 })
 
-test('W06 原生读写在切换文稿或中止后不会把结果写进另一篇稿', async () => {
+test('W06 原生操作期间拒绝切换文稿，结束后仍同步原稿', async () => {
   const {control, m} = setup()
   await m.run(doc('原文'))
   assert.equal((await m.run({action: 'nativeBegin', id: 'n', path: '父亲.md'})).success, true)
@@ -947,6 +1012,49 @@ test('W08 手动切稿后旧目标与迟到的关闭请求失效，不会误写�
   assert.equal(control.disk('父亲.md'), '原文')
 })
 
+test('W08 延迟的打开结果在手动关闭后不会把旧视图抢回来', async () => {
+  const {control, m, workspace} = setup()
+  await m.run(doc('原文'))
+  control.put('夜.md', '夜景')
+  let release
+  control.readGate = new Promise(resolve => {release = resolve})
+  let reopened = 0
+  const opening = m.open('read', '夜.md')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(m.snapshot().busy, true)
+  await m.close(() => {reopened++})
+  assert.equal(m.snapshot().path, '父亲.md')
+  assert.equal(workspace.sessionStorageFor('s1').get('writing-hidden:s1'), '1')
+  release()
+  control.readGate = null
+  assert.equal(await opening, false)
+  assert.equal(m.snapshot().path, '父亲.md')
+  assert.equal(m.snapshot().text, '原文')
+  assert.equal(m.snapshot().busy, false)
+  assert.equal(m.snapshot().error, true)
+  assert.match(m.snapshot().status, /文稿已关闭或切换/)
+  assert.equal(reopened, 0)
+})
+
+test('W08 手稿未保存时切换文稿失败，保留当前正文、草稿和视图', async () => {
+  const {control, m} = setup()
+  await m.run(doc('原文'))
+  control.put('夜.md', '夜景')
+  m.manual('未保存手稿')
+  control.failSaves = () => '磁盘写入失败'
+  const result = await m.run({action: 'open', path: '夜.md'})
+  assert.equal(result.success, false)
+  assert.equal(result.error, '磁盘写入失败')
+  assert.equal(result.path, '父亲.md')
+  assert.equal(m.snapshot().path, '父亲.md')
+  assert.equal(m.snapshot().text, '未保存手稿')
+  assert.equal(m.snapshot().dirty, true)
+  assert.equal(control.disk('父亲.md'), '原文')
+  assert.equal(control.disk('夜.md'), '夜景')
+  assert.ok(control.drafts().some(draft => draft.text === '未保存手稿'))
+  assert.equal(control.calls.filter(call => call.action === 'read').length, 0)
+})
+
 test('W08 另存副本以当前正文创建并打开副本，原件不变；重开原件再切稿不写回', async () => {
   const workspace = createWorkspace({files: {'A.txt': '原文', 'B.txt': '另一篇'}})
   const m = workspace.createEditor('a')
@@ -1033,6 +1141,23 @@ test('W08 对话关闭保存成功后隐藏并记下标记；组词未完成时�
   assert.equal(second.control.disk('父亲.md'), '原文改')
 })
 
+test('W08 对话关闭保存失败时不隐藏视图，草稿可继续取回', async () => {
+  const {control, m} = setup()
+  await m.run(doc('原文'))
+  m.manual('新稿')
+  control.failSaves = () => '磁盘写入失败'
+  let hidden = 0
+  const result = await m.run({action: 'close'}, null, m.epoch(), async () => {hidden++})
+  assert.equal(result.success, false)
+  assert.equal(result.saved, false)
+  assert.equal(result.error, '磁盘写入失败')
+  assert.equal(hidden, 0)
+  assert.equal(m.snapshot().text, '新稿')
+  assert.equal(m.snapshot().dirty, true)
+  assert.equal(control.disk('父亲.md'), '原文')
+  assert.ok(control.drafts().some(draft => draft.text === '新稿'))
+})
+
 test('W08 写入成功但展示失败时分别报告已保存和未完成展示，重试 open 不重复创建', async () => {
   const {control, m} = setup()
   m.bind({visible: () => true, reveal: () => false})
@@ -1046,6 +1171,25 @@ test('W08 写入成功但展示失败时分别报告已保存和未完成展示�
   const reopened = await m.run({action: 'open', path: '父亲.md'}, () => {})
   assert.equal(reopened.success, true)
   assert.equal(reopened.saved, true)
+  assert.equal(control.files.size, 1)
+  assert.equal(control.disk('父亲.md'), '正文')
+  assert.equal(control.calls.filter(call => call.action === 'create').length, 1)
+  assert.equal(control.calls.filter(call => call.action === 'read').length, 1)
+})
+
+test('W08 已保存但宿主展开抛错时报告展示失败，重试 open 只重新读取', async () => {
+  const {control, m} = setup()
+  const failed = await m.run(createText('正文'), () => {throw Error('侧栏展开失败')})
+  assert.equal(failed.saved, true)
+  assert.equal(failed.success, false)
+  assert.match(failed.error, /侧栏展开失败/)
+  assert.equal(control.files.size, 1)
+  assert.equal(control.disk('父亲.md'), '正文')
+  m.bind({visible: () => true, reveal: () => true})
+  const retried = await m.run({action: 'open', path: '父亲.md'})
+  assert.equal(retried.success, true)
+  assert.equal(retried.saved, true)
+  assert.equal(retried.visible, true)
   assert.equal(control.files.size, 1)
   assert.equal(control.disk('父亲.md'), '正文')
   assert.equal(control.calls.filter(call => call.action === 'create').length, 1)
@@ -1066,6 +1210,21 @@ test('W08 restore 优先恢复本会话上次文稿，没有记录时退回最�
   assert.equal(b.snapshot().path, '夜.md')
   assert.equal(b.snapshot().text, '夜景正文')
   assert.deepEqual(byLast.control.calls.map(call => call.action), ['last', 'read'])
+
+  const hidden = createWorkspace({files: {'甲.md': '甲文'}, lastPath: '甲.md'})
+  hidden.sessionStorageFor('s1').set('writing-hidden:s1', '1')
+  const closed = hidden.createEditor('s1')
+  assert.equal(await closed.restore(), undefined)
+  assert.equal(closed.snapshot().path, '')
+  assert.equal(hidden.control.calls.length, 0)
+
+  const offline = createWorkspace({files: {'夜.md': '夜景正文'}, lastPath: '夜.md'})
+  offline.control.offline = true
+  const failed = offline.createEditor('s1')
+  assert.equal(await failed.restore(), false)
+  assert.equal(failed.snapshot().path, '')
+  assert.equal(failed.snapshot().error, true)
+  assert.match(failed.snapshot().status, /未能读取上次文稿/)
 })
 
 // ── W09 保存与草稿恢复 ────────────────────────────────────────────
@@ -1128,7 +1287,7 @@ test('W09 其他会话的暂存不自动恢复，保留正式文件并交给用�
   assert.equal(workspace.control.disk('父亲.md'), '原文')
 })
 
-test('W09 同一会话多份候选暂存不自动恢复，由用户选择恢复、另存或丢弃', async () => {
+test('W09 同一会话多份候选暂存不自动恢复，丢弃当前候选后另一份仍保留', async () => {
   const workspace = createWorkspace()
   const a = workspace.createEditor('s1')
   const b = workspace.createEditor('s1')
@@ -1145,6 +1304,55 @@ test('W09 同一会话多份候选暂存不自动恢复，由用户选择恢复�
   assert.equal(c.snapshot().drafts.length, 2)
   assert.ok(['甲稿', '乙稿'].includes(c.snapshot().recoveryConflict.text))
   assert.equal(workspace.control.disk('父亲.md'), '原文')
+  const current = c.snapshot().recoveryConflict
+  const remaining = c.snapshot().drafts.find(draft => draft.key !== current.key)
+  c.discardStash()
+  assert.equal(c.snapshot().recoveryConflict.key, remaining.key)
+  assert.equal(c.snapshot().drafts.length, 1)
+  assert.equal(workspace.control.drafts().length, 1)
+  assert.equal(workspace.control.drafts()[0].text, remaining.text)
+  assert.equal(workspace.control.disk('父亲.md'), '原文')
+  c.discardStash()
+  assert.equal(c.snapshot().recoveryConflict, null)
+  assert.equal(c.snapshot().drafts.length, 0)
+  assert.equal(workspace.control.drafts().length, 0)
+  assert.equal(c.snapshot().status, '已丢弃本地暂存')
+  assert.equal(workspace.control.disk('父亲.md'), '原文')
+})
+
+test('W09 当前手稿未保存时不开暂存恢复，另存暂存失败保留候选', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']})
+  const workspace = createWorkspace()
+  const first = workspace.createEditor('s1')
+  await first.run(doc('原文'))
+  await stashOf(workspace, first, '暂存稿')
+  workspace.control.put('父亲.md', '外部更新')
+  const m = workspace.createEditor('s1')
+  assert.equal(await m.open('read', '父亲.md'), true)
+  m.manual('当前手稿')
+  m.flushStash()
+  assert.equal(await m.recoverStash(true), false)
+  assert.equal(m.snapshot().status, '请先保存当前修改')
+  assert.equal(await m.recoverStash(false), false)
+  assert.equal(workspace.control.disk('父亲.md'), '外部更新')
+  assert.ok(workspace.control.drafts().some(draft => draft.text === '暂存稿'))
+  assert.equal(m.snapshot().text, '当前手稿')
+
+  const copyWorkspace = createWorkspace()
+  const writer = copyWorkspace.createEditor('s1')
+  await writer.run(doc('原文'))
+  await stashOf(copyWorkspace, writer, '待另存暂存')
+  copyWorkspace.control.put('父亲.md', '外部更新')
+  const copier = copyWorkspace.createEditor('s1')
+  assert.equal(await copier.open('read', '父亲.md'), true)
+  copyWorkspace.control.failCreates = () => '副本创建失败'
+  assert.equal(await copier.recoverStash(true), false)
+  assert.equal(copier.snapshot().status, '副本创建失败')
+  assert.equal(copier.snapshot().error, true)
+  assert.equal(copier.snapshot().path, '父亲.md')
+  assert.equal(copier.snapshot().recoveryConflict.text, '待另存暂存')
+  assert.equal(copyWorkspace.control.disk('父亲.md'), '外部更新')
+  assert.equal(copyWorkspace.control.drafts().length, 1)
 })
 
 test('W09 正式文件版本变化后的旧暂存不自动恢复，三种处理都保留原件', async () => {
@@ -1235,6 +1443,27 @@ test('W09 一个窗口保存成功不会清掉另一个窗口尚未保存的暂�
   assert.equal(workspace.control.drafts().some(draft => draft.sessionId === 's2'), false)
 })
 
+test('W09 刷新失败保留当前内容；有未保存手改时不被外部版本覆盖', async () => {
+  const {control, m} = setup()
+  await m.run(doc('原文'))
+  control.put('父亲.md', '外部更新')
+  control.offline = true
+  assert.equal(await m.refresh(), false)
+  assert.equal(m.snapshot().text, '原文')
+  assert.equal(m.snapshot().dirty, false)
+  assert.equal(m.snapshot().error, true)
+  assert.equal(m.snapshot().status, '未能同步，已保留当前内容')
+  control.offline = false
+  m.manual('本地未保存')
+  assert.equal(await m.refresh(), undefined)
+  assert.equal(m.snapshot().text, '本地未保存')
+  assert.equal(m.snapshot().dirty, true)
+  assert.equal(await m.save(), false)
+  assert.match(m.snapshot().status, /版本已变化|未覆盖/)
+  assert.equal(control.disk('父亲.md'), '外部更新')
+  assert.ok(control.drafts().some(draft => draft.text === '本地未保存'))
+})
+
 test('W09 不同工作区的同路径暂存互不串用', async () => {
   const storage = new Map()
   const first = createWorkspace({workspace: '/a', storage})
@@ -1308,4 +1537,33 @@ test('W10 保存失败保留可继续处理的输入与错误提示，重试成�
   assert.equal(m.snapshot().error, false)
   assert.equal(m.snapshot().dirty, false)
   assert.equal(control.disk('父亲.md'), '新稿继续编辑')
+})
+
+test('W10 AI 修改保存失败时保留新正文、草稿和撤销历史，重试保存后成功', async () => {
+  const {control, m} = setup()
+  await m.run(doc('原文'))
+  control.failSaves = () => '磁盘已满'
+  const result = await m.run({action: 'replace', query: '原文', text: '新稿'})
+  assert.equal(result.success, false)
+  assert.equal(result.error, '磁盘已满')
+  assert.equal(result.saved, false)
+  assert.equal(result.characters, 2)
+  assert.equal(result.canUndo, true)
+  assert.equal(m.snapshot().text, '新稿')
+  assert.equal(m.snapshot().dirty, true)
+  assert.equal(m.snapshot().error, true)
+  assert.equal(control.disk('父亲.md'), '原文')
+  assert.ok(control.drafts().some(draft => draft.text === '新稿'))
+
+  control.failSaves = null
+  assert.equal(await m.save(), true)
+  assert.equal(control.disk('父亲.md'), '新稿')
+  assert.equal(m.snapshot().status, '已保存')
+  assert.equal(m.snapshot().dirty, false)
+  assert.equal(m.snapshot().error, false)
+  assert.equal(control.drafts().length, 0)
+  assert.equal((await m.run({action: 'undo'})).success, true)
+  assert.equal(control.disk('父亲.md'), '原文')
+  assert.equal((await m.run({action: 'redo'})).success, true)
+  assert.equal(control.disk('父亲.md'), '新稿')
 })

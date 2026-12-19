@@ -47,6 +47,7 @@ export function createWorkspace(options = {}) {
     failReads: null,
     failCreates: null,
     saveGate: null,
+    readGate: null,
     lastPath: options.lastPath ?? '',
     set brokenStorage(value) { brokenStorage = value },
     get brokenStorage() { return brokenStorage },
@@ -75,6 +76,8 @@ export function createWorkspace(options = {}) {
         if (control.offline) throw new TypeError('Failed to fetch')
         const error = control.failReads?.(data)
         if (error) return {error}
+        if (control.readGate) await control.readGate
+        if (control.offline) throw new TypeError('Failed to fetch')
         const file = files.get(data.path)
         if (!file) return {error: '文件不存在'}
         if (data.version && data.version === file.version) return {unchanged: true, version: file.version}
@@ -104,6 +107,7 @@ export function createWorkspace(options = {}) {
       case 'list':
         return {paths: [...files.keys()]}
       case 'last':
+        if (control.offline) throw new TypeError('Failed to fetch')
         return control.lastPath ? {path: control.lastPath} : {}
       default:
         return {error: '未知操作'}
@@ -113,13 +117,28 @@ export function createWorkspace(options = {}) {
   function createEditor(sessionId = 'test', editorOptions = {}) {
     const localStorage = memoryStorage(storage, () => brokenStorage)
     const sessionStorage = memoryStorage(editorOptions.sessionStorage ?? sessionStorageFor(sessionId), () => brokenStorage)
+    // Minimal React stand-in for rendering the registered slot components in
+    // ui-contract tests. The editor itself only calls createEditor().
+    const react = {
+      createElement(type, props, ...children) {
+        return {type, props: {...(props ?? {}), children}}
+      },
+      useSyncExternalStore(_subscribe, getSnapshot) { return getSnapshot() },
+      useState(initial) { return [typeof initial === 'function' ? initial() : initial, () => {}] },
+      useRef(initial) { return {current: initial} },
+      useLayoutEffect() {},
+      useEffect() {},
+    }
+    let plugin
     const sandbox = {
       crypto, AbortSignal, setTimeout, clearTimeout, setInterval, clearInterval, console, Intl,
       requestAnimationFrame: callback => setTimeout(callback, 0),
       cancelAnimationFrame: id => clearTimeout(id),
       localStorage,
       sessionStorage,
-      window: {__ModuleLoader__: {load(plugin) { plugin.factory(() => ({})) }}},
+      window: {__ModuleLoader__: {load(entry) {
+        plugin = entry.factory(name => name === 'react' ? react : {})
+      }}},
       async fetch(url, request) {
         let data
         try { data = JSON.parse(request.body) } catch { return {ok: false, status: 400, json: async () => ({})} }
@@ -132,7 +151,9 @@ export function createWorkspace(options = {}) {
     sandbox.window.addEventListener = () => {}
     sandbox.window.removeEventListener = () => {}
     vm.runInNewContext(instrumented, sandbox, {filename: 'client.js'})
-    return sandbox.createEditor(sessionId)
+    const model = sandbox.createEditor(sessionId)
+    Object.defineProperty(model, 'plugin', {value: plugin})
+    return model
   }
 
   return {control, createEditor, sessionStorageFor, storage}
