@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url'
 import {dirname, join} from 'node:path'
 
 const root = dirname(fileURLToPath(import.meta.url))
-const read = path => readFileSync(join(root, path), 'utf8')
+const read = path => readFileSync(join(root, path), 'utf8').replace(/\r\n/g, '\n')
 const pkg = JSON.parse(read('package.json'))
 
 test('package.json 声明可发布的入口、运行时与文件白名单', () => {
