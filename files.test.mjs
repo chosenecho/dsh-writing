@@ -85,6 +85,7 @@ test('列表只返回当前工作区内的 .md/.txt，保留子目录并跳过�
       entry('.git', 'directory', '/work/.git'),
       entry('.隐藏.md', 'file', '/work/.隐藏.md', 8),
       entry('外部.md', 'file', '/outside/a.md', 8),
+      entry('外部目录', 'directory', '/outside/dir'),
       entry('大.md', 'file', '/work/大.md', LIMIT + 1),
       entry('边界.md', 'file', '/work/边界.md', LIMIT),
       entry('坏:名.md', 'file', '/work/坏:名.md', 8),
@@ -149,6 +150,8 @@ test('read 只接受 UTF-8 文本：无效字节、空字符与超过 1 MiB 的�
   await assert.rejects(call({action: 'read', path: '写作/空字符.md'}), error => error.message === 'read')
   control.put('/work/写作/超限.md', 'a'.repeat(LIMIT + 1))
   await assert.rejects(call({action: 'read', path: '写作/超限.md'}), error => error.message === 'size')
+  control.files.set('/work/写作/目录.md', {type: 'directory', version: 'dir', size: 0})
+  await assert.rejects(call({action: 'read', path: '写作/目录.md'}), error => error.message === 'size')
   control.put('/work/写作/边界.md', 'a'.repeat(LIMIT))
   const boundary = await call({action: 'read', path: '写作/边界.md'})
   assert.equal(boundary.text.length, LIMIT)
@@ -173,6 +176,7 @@ test('拒绝无效作用域、越界或非法路径、非文稿扩展名、非�
     {sessionId: 'x'},
     {path: '../a.md'},
     {path: '写作/../a.md'},
+    {path: '写作\\..\\a.md'},
     {path: '../../etc/passwd.md'},
     {path: '/work2/a.txt'},
     {path: '/outside/a.md'},
@@ -213,12 +217,19 @@ test('大写扩展名与子目录可用，读写保留 BOM、CRLF 与 emoji 原�
   assert.equal(typeof saved.version, 'string')
 })
 
-test('正好 1 MiB 的正文可以创建，超过 1 字节则拒绝', async () => {
+test('正文上限按 UTF-8 字节计算：正好 1 MiB 可创建，超过 1 字节即拒绝', async () => {
   const {call, control} = fixture()
   const exact = 'a'.repeat(LIMIT)
   const created = await call({action: 'create', text: exact})
   assert.equal(control.files.get('/work/写作/a.md').text.length, LIMIT)
-  assert.equal(created.version > 0, true)
+  assert.equal(typeof created.version, 'string')
   await assert.rejects(call({action: 'create', path: '写作/超.md', text: exact + 'b'}), error => error.message === 'size')
   assert.equal(control.files.has('/work/写作/超.md'), false)
+
+  // 349525 个三字节汉字 + 1 个 ASCII 字节正好是 1 MiB；字符数小于上限不代表字节数合规。
+  const multibyte = '字'.repeat(349525) + 'a'
+  await call({action: 'create', path: '写作/多字节.md', text: multibyte})
+  assert.equal(control.files.get('/work/写作/多字节.md').size, LIMIT)
+  await assert.rejects(call({action: 'create', path: '写作/超多字节.md', text: multibyte + '字'}), error => error.message === 'size')
+  assert.equal(control.files.has('/work/写作/超多字节.md'), false)
 })

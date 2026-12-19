@@ -98,9 +98,11 @@ export function apply(ctx) {
         if(data.owner && ['poll','claim','ack'].includes(data.action)) {
           const peers=windows.get(sid)??new Map(), now=Date.now()
           for(const [id,w] of peers)if(now-w.at>5000)peers.delete(id)
+          const selection=Array.isArray(data.selection)&&data.selection.length===2&&data.selection.every(Number.isSafeInteger)&&
+            data.selection[0]>=0&&data.selection[1]>=data.selection[0]?data.selection:undefined
           if(data.current)peers.set(data.owner,{at:now,path:data.current,owner:data.owner,epoch:data.epoch,
             visible:data.visible===true,dirty:!!data.dirty,conflict:!!data.conflict,
-            selection:Array.isArray(data.selection)&&data.selection.length===2&&data.selection.every(Number.isSafeInteger)?data.selection:undefined})
+            selection})
           else peers.delete(data.owner)
           if(peers.size){windows.set(sid,peers);active.set(sid,{...peers.values().next().value,peers:[...peers.values()]})}
           else {windows.delete(sid);active.delete(sid)}

@@ -160,6 +160,13 @@ test('轮询可重试直到领取，领取后不重放；并发写入被拒绝�
     assert.equal((await send('claim', id, {owner: 'main'})).claimed, true)
     assert.equal((await send('claim', id, {owner: 'main'})).claimed, false)
     assert.deepEqual(await send('poll', undefined, {owner: 'main'}), {})
+    let settled = false
+    pending.then(() => {settled = true})
+    assert.deepEqual(await send('ack', id, {owner: 'other', result: {success: true, value: 'wrong owner'}}), {})
+    assert.deepEqual(await send('ack', 'wrong-id', {owner: 'main', result: {success: true, value: 'wrong id'}}), {})
+    assert.equal((await send('poll', undefined, {owner: 'other'})).id, undefined)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(settled, false, '其他窗口或错误任务 ID 的 ack 不得结束调用')
     await send('ack', id, {owner: 'main', result: {success: true, value: 1}})
     assert.deepEqual(JSON.parse(await pending), {success: true, value: 1})
   }
@@ -191,8 +198,34 @@ test('系统上下文只在单一、可见且几分钟内上报的窗格给出�
   assert.match(hint(), /新稿/)
   await poll(null)
   assert.equal(hint(), '')
-  await poll('初稿.md', {selection: [1, 'x']})
-  assert.equal(snapshot().selection, undefined, '非法选区不透传')
+  for (const selection of [[1, 'x'], [-1, 3], [3, 1], [0, 1.5]]) {
+    await poll('初稿.md', {selection, dirty: false, conflict: false})
+    assert.equal(snapshot().selection, undefined, '非法选区不透传: ' + JSON.stringify(selection))
+  }
+  await poll('初稿.md', {selection: [0, 5], dirty: false, conflict: false})
+  assert.deepEqual(snapshot().selection, [0, 5])
+})
+
+test('系统上下文忽略超过 5 秒未上报的窗格，定时上报后恢复', async () => {
+  const {contexts, routes} = load()
+  const view = contexts[0], route = routes[0]
+  const poll = (extra = {}) => post(route, {sessionId: 's', action: 'poll', owner: 'main', current: '夜.md', visible: true, epoch: 1, dirty: false, conflict: false, ...extra})
+  const hint = () => view.text({session: {id: 's'}})
+  const realNow = Date.now
+  let now = 1_000_000
+  Date.now = () => now
+  try {
+    await poll({selection: [0, 2]})
+    assert.equal(JSON.parse(hint().slice(hint().indexOf('{'))).path, '夜.md')
+    now += 5001
+    assert.equal(hint(), '', '超时窗格不再作为系统上下文')
+    await poll({visible: false})
+    assert.equal(hint(), '')
+    await poll({selection: [0, 2]})
+    assert.deepEqual(JSON.parse(hint().slice(hint().indexOf('{'))).selection, [0, 2])
+  } finally {
+    Date.now = realNow
+  }
 })
 
 test('编辑器失败只在当轮阻止代码类兜底工具，另一会话和下一轮恢复', async () => {
@@ -206,10 +239,16 @@ test('编辑器失败只在当轮阻止代码类兜底工具，另一会话和�
     for (const name of ['cua_run_code', 'run_code', 'write', 'edit', 'apply_patch', 'bash', 'mcp__x__call_tool'])
       assert.equal(await check(name), 'deny', name)
     assert.equal(await check('writing_editor'), 'allow')
+    assert.equal(await check('read'), 'allow')
     assert.equal(await check('cua_run_code', {id: 'b'}), 'allow')
     event('turn/end', {})
     assert.equal(await check('cua_run_code'), 'allow')
   }
+  event('tool/call', {name: 'writing_editor', callId: 'error'})
+  event('tool/result', {message: {toolCallId: 'error', isError: true, content: [{text: '{"success":true}'}]}})
+  assert.equal(await check('cua_run_code'), 'deny', '宿主标记 isError 时即使文本看似成功也视为失败')
+  event('turn/end', {})
+  assert.equal(await check('cua_run_code'), 'allow')
   event('tool/call', {name: 'writing_editor', callId: 'ok'})
   event('tool/result', {message: {toolCallId: 'ok', content: [{text: '{"success":true}'}]}})
   assert.equal(await check('cua_run_code'), 'allow')
@@ -321,6 +360,17 @@ test('last 只返回最近一次成功且已完成的 writing_editor 调用路�
   })
   assert.deepEqual((await post(routes[0], {sessionId: 'old', action: 'last'})).body, {path: '旧会话.md'})
   assert.equal(closed, 1)
+
+  let opened = 0
+  const denied = load({
+    sessions: {get: () => undefined},
+    workspaceFiles: {scopeOf: async () => undefined},
+    get: name => name === 'sessionPersistence' ? {
+      open: async () => {opened++; return {read: async () => ({events: stored}), close: async () => {}}},
+    } : undefined,
+  })
+  assert.deepEqual((await post(denied.routes[0], {sessionId: 'denied', action: 'last'})).body, {})
+  assert.equal(opened, 0, '无当前会话工作区权限时不得打开持久会话记录')
 })
 
 test('原生文件工具经 index 接管活动稿：绑定起止身份、核对编辑意图版本并原样返回结果', async () => {
@@ -359,4 +409,43 @@ test('原生文件工具经 index 接管活动稿：绑定起止身份、核对�
     await send('ack', id, {owner: 'main'})
   }
   assert.equal((await pending).value, 123)
+})
+
+test('原生文件工具失败经 index 标记当轮失败并阻止代码兜底，下一轮恢复', async () => {
+  const session = {id: 's'}
+  const {tools, routes, hooks} = load({
+    workspaceFiles: {scopeOf: async () => ({workspaceRoot: '/w'})},
+    fs: {
+      resolve: async path => ({targetKey: path}),
+      processPath: path => path,
+      stat: async () => ({version: 'v1'}),
+    },
+  })
+  const tool = tools[0], route = routes[0], pre = hooks.get('tools/pre-execute')[0]
+  const check = async (name, target = session) =>
+    (await pre({name, agent: {session: target}}, async () => ({kind: 'allow'}))).kind
+  const send = (action, id, extra = {}) => post(route, {
+    sessionId: 's', action, id, owner: 'main', current: '稿.md', epoch: 1, visible: true, ...extra,
+  }).then(result => result.body)
+  const nextJob = async action => {
+    await new Promise(resolve => setImmediate(resolve))
+    const {id, args} = await send('poll')
+    assert.equal(args.action, action)
+    assert.equal((await send('claim', id)).claimed, true)
+    return id
+  }
+  await send('poll')
+  const exec = {agent: {session}, name: 'edit', arguments: {file_path: '稿.md'}, token: Symbol('native-fail')}
+  const pending = hooks.get('tools/execute')[0](exec, async () => ({isError: true, value: 'old_string not found'}))
+  const beginId = await nextJob('nativeBegin')
+  await send('ack', beginId, {result: {success: true, version: 'v1'}})
+  const endId = await nextJob('nativeEnd')
+  await send('ack', endId, {result: {success: true}})
+  assert.equal((await pending).value, 'old_string not found')
+  assert.equal(await check('cua_run_code'), 'deny')
+  assert.equal(await check('cua_run_code', {id: 'other'}), 'allow')
+  assert.equal(await tool.execute({action: 'replace', query: '甲', text: '乙'}, {agent: {session}}), '上次操作失败，请停止并报告')
+  hooks.get('session/event')[0](session, {type: 'turn/start', data: {}})
+  assert.equal(await check('cua_run_code'), 'allow')
+  for (const handler of hooks.get('dispose') ?? []) handler()
 })
