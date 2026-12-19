@@ -1,0 +1,29 @@
+id: writing-W02-markdown-format-source
+title: Markdown 稿默认排版显示可见文字，切换源码显示标记，切回不改文件
+plugins: [writing]
+covers: [W02]
+steps:
+  - say: 新建 排版.md，正文写“**粗体**和[链接](https://example.org)”，用排版模式给我看。
+    script:
+      - {tool: writing_editor, args: {action: create, path: 排版.md, text: "**粗体**和[链接](https://example.org)"}}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: create, path: 排版.md}, result_contains: ['"success":true']}
+      ui:
+        - {role: textbox, name: 写作正文, contains: 粗体和链接}
+      files:
+        排版.md: {equals: "**粗体**和[链接](https://example.org)"}
+  - do:
+      - {click: {role: button, name: 源码}}
+    expect:
+      ui:
+        - {role: textbox, name: 写作正文, contains: "**粗体**和[链接](https://example.org)"}
+        - {role: button, name: 排版}
+      unchanged: [排版.md]
+  - do:
+      - {click: {role: button, name: 排版}}
+    expect:
+      ui:
+        - {role: textbox, name: 写作正文, contains: 粗体和链接}
+        - {role: button, name: 源码}
+      unchanged: [排版.md]

@@ -1,0 +1,31 @@
+id: writing-W04-quote-selection-preview
+title: 选中 Markdown 正文后浮出引用按钮，点击后只在对话输入框显示简短预览
+plugins: [writing]
+covers: [W04]
+steps:
+  - say: 新建 摘录.md，正文写“电话里就只剩下电，这是后半部分。”和“第二行，末尾验证”两行，展开给我看。
+    script:
+      - tool: writing_editor
+        args: {action: create, path: 摘录.md, text: "电话里就只剩下电，这是后半部分。\n第二行，末尾验证"}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: create, path: 摘录.md}, result_contains: ['"success":true']}
+      ui:
+        - {role: textbox, name: 写作正文, contains: 电话里就只剩下电，这是后半部分。}
+      files:
+        摘录.md: {equals: "电话里就只剩下电，这是后半部分。\n第二行，末尾验证"}
+  - do:
+      - {click: {role: textbox, name: 写作正文}}
+      - {press: Control+A}
+      - {wait: 400}
+    expect:
+      ui:
+        - {role: button, name: 引用文本}
+      unchanged: [摘录.md]
+  - do:
+      - {click: {role: button, name: 引用文本}}
+      - {wait: 500}
+    expect:
+      ui:
+        - {text: 电话里就只剩下电，这是后半部分。…, exact: false}
+      unchanged: [摘录.md]

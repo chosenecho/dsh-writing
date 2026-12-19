@@ -29,3 +29,5 @@ jobs:
         run: node ../try-together/testkit/check_plugin.mjs .
       - name: L1 unit tests
         run: npm test
+      - name: Committed bundle matches a fresh build
+        run: npm run build:editor && git diff --exit-code

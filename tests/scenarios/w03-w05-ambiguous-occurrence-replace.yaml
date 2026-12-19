@@ -1,0 +1,46 @@
+id: writing-W03-W05-ambiguous-occurrence-replace
+title: 重复原文先澄清，指定 occurrence 后只定位和替换第二处
+plugins: [writing]
+covers: [W03, W04, W05]
+steps:
+  - say: 新建 灯下.md，第一段写“灯亮了。桥边有人。灯亮了。”，第二段写“末尾段不同。”，展开给我看。
+    script:
+      - tool: writing_editor
+        args: {action: create, path: 灯下.md, text: "灯亮了。桥边有人。灯亮了。\n\n末尾段不同。"}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: create, path: 灯下.md}, result_contains: ['"success":true', '"saved":true']}
+      ui:
+        - {role: textbox, name: 写作正文, contains: 灯亮了。桥边有人。灯亮了。}
+  - say: 把“灯亮了。”那一句定位给我看看，只展示不修改。
+    script:
+      - {tool: writing_editor, args: {action: reveal, query: 灯亮了。}}
+    expect:
+      allow_tool_errors: true
+      tools:
+        - name: writing_editor
+          args: {action: reveal, query: 灯亮了。}
+          result_contains: ['"success":false', '共匹配 2 处', 'occurrence']
+      unchanged: [灯下.md]
+  - say: 我说的是后面那处，定位第二处，再把第二处改成“灯灭了。”，其他地方不要动。
+    script:
+      - {tool: writing_editor, args: {action: reveal, query: 灯亮了。, occurrence: 2}}
+      - {tool: writing_editor, args: {action: replace, query: 灯亮了。, occurrence: 2, text: 灯灭了。}}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: reveal, query: 灯亮了。, occurrence: 2}, result_contains: ['"success":true', '"startLine":1', '灯亮了。']}
+        - {name: writing_editor, args: {action: replace, query: 灯亮了。, occurrence: 2}, result_contains: ['"success":true']}
+      ui:
+        - {role: textbox, name: 写作正文, contains: 灯灭了。}
+      files:
+        灯下.md: {equals: "灯亮了。桥边有人。灯灭了。\n\n末尾段不同。"}
+  - say: 在最后一段后面补一句“收尾一句。”，保留原来的内容。
+    script:
+      - {tool: writing_editor, args: {action: replace, query: 末尾段不同。, mode: after, text: 收尾一句。}}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: replace, query: 末尾段不同。, mode: after}, result_contains: ['"success":true']}
+      ui:
+        - {role: textbox, name: 写作正文, contains: 末尾段不同。收尾一句。}
+      files:
+        灯下.md: {equals: "灯亮了。桥边有人。灯灭了。\n\n末尾段不同。收尾一句。"}

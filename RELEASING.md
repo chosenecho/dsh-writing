@@ -2,6 +2,7 @@
 
 ## Before tagging
 
+- Follow the series [release flow](https://github.com/ChosenEcho/try-together/blob/main/RELEASING.md): engineering regression runs automatically, all four real-model product acceptance cards are required, and real-model evaluations are optional observations rather than a release gate.
 - Confirm the package version, compatibility declaration, changelog, and MIT copyright holder.
 - Run npm ci --prefix markdown --ignore-scripts, npm run build:editor, and npm test.
 - Confirm bundle.js matches the source build and retains all third-party license comments.
