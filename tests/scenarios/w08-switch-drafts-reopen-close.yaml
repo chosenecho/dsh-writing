@@ -1,0 +1,50 @@
+id: writing-W08-switch-drafts-reopen-close
+title: 另起新稿保留旧稿，切回旧稿核实正文，收起只隐藏写作视图
+plugins: [writing]
+covers: [W01, W08, W10]
+steps:
+  - say: 新建 雨巷.md，写“雨后的青石板泛着光。”，在右侧展开。
+    script:
+      - {tool: writing_editor, args: {action: create, path: 雨巷.md, text: "雨后的青石板泛着光。"}}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: create, path: 雨巷.md}, result_contains: ['"success":true', '"saved":true']}
+      ui:
+        - {role: textbox, name: 写作正文, contains: 雨后的青石板泛着光。}
+      files:
+        雨巷.md: {equals: 雨后的青石板泛着光。}
+  - say: 保留这篇，另写一篇 夜景.md，正文是“河面浮着两盏灯。”，切过去给我看。
+    script:
+      - {tool: writing_editor, args: {action: create, path: 夜景.md, text: "河面浮着两盏灯。"}}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: create, path: 夜景.md}, result_contains: ['"success":true', '"path":"夜景.md"']}
+      ui:
+        - {role: textbox, name: 写作正文, contains: 河面浮着两盏灯。}
+        - {text: 夜景.md, exact: false}
+      unchanged: [雨巷.md]
+      files:
+        夜景.md: {equals: 河面浮着两盏灯。}
+  - say: 回到第一篇 雨巷.md 给我看。
+    script:
+      - {tool: writing_editor, args: {action: open, path: 雨巷.md}}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: open, path: 雨巷.md}, result_contains: ['"success":true', '"path":"雨巷.md"']}
+      ui:
+        - {role: textbox, name: 写作正文, contains: 雨后的青石板泛着光。}
+      unchanged: [夜景.md]
+      files:
+        雨巷.md: {equals: 雨后的青石板泛着光。}
+        夜景.md: {equals: 河面浮着两盏灯。}
+  - say: 收起文稿，两篇都保留。
+    script:
+      - {tool: writing_editor, args: {action: close}}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: close}, result_contains: ['"success":true', '"closed":true']}
+      ui:
+        - {role: textbox, name: 写作正文, state: hidden}
+      files:
+        雨巷.md: {equals: 雨后的青石板泛着光。}
+        夜景.md: {equals: 河面浮着两盏灯。}

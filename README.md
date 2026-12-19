@@ -44,6 +44,6 @@ Harness 原生读写在对话期间继续提供。原生文件操作开始时，
 
 前端入口为生成的 bundle.js。修改 client.js 或 markdown 下的模块后，在插件的 markdown 目录运行 `npm ci --ignore-scripts` 和 `node build.mjs`。构建时打包 CodeMirror、Lezer 及依赖的许可声明。运行时无需联网加载编辑器。
 
-在本仓库根目录运行 `npm test`，它会先安装 `markdown/` 的依赖。复验长稿时，定位第二处重复句，检查滚动、高亮、焦点、局部替换和撤销。真实模型自主选工具与桌面端交互需单独验证。
+在本仓库根目录运行 `npm test`，它是唯一的单元测试入口，会先安装 `markdown/` 的依赖。单元测试用合成的内存工作区与假浏览器核对 W01–W10 的编辑器、文件、排版、原生桥接与宿主契约行为，不接触真实文稿。`tests/scenarios/` 下的 YAML 是 L3 剧本工程回归，只核对工具链与呈现，不代表真实模型通过或发版验收通过。
 
-按[统一测试约定](https://github.com/ChosenEcho/try-together/blob/main/docs/testing.md)准备环境后，在同级 `try-together` 仓库运行 `python -B testkit/tt.py test writing --level L2-L3`，复验[宿主场景](tests/scenarios/)。L3 使用剧本模型。发布前核对[写作发布清单](RELEASING.md)。
+按[统一测试约定](https://github.com/ChosenEcho/try-together/blob/main/docs/testing.md)准备环境后，在同级 `try-together` 仓库运行 `python -B testkit/tt.py test writing --level L2-L3`，复验[宿主场景](tests/scenarios/)。L3 使用剧本模型。真实模型自主选工具、长稿滚动与桌面端交互需单独验证。发布前核对[写作发布清单](RELEASING.md)。

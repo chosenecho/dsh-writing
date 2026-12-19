@@ -1,75 +1,83 @@
-// Run with node --test. Exercise the shipped client against synthetic files only.
-import {readFileSync} from 'node:fs'
-import vm from 'node:vm'
-import assert from 'node:assert/strict'
+// 发布产物一致性（L0/L1 的离线补充）：核对 npm pack 清单、插件补丁与已提交的 bundle.js。
+// 真实部署仍由 testkit 通过 npm pack 产物在隔离宿主中复验。
 import test from 'node:test'
+import assert from 'node:assert/strict'
+import {existsSync, readFileSync} from 'node:fs'
+import {fileURLToPath} from 'node:url'
+import {dirname, join} from 'node:path'
 
-const source = readFileSync(new URL('./client.js',import.meta.url), 'utf8')
-function workspace(text = '原文') {
-  const files = new Map([['A.txt', text], ['B.txt', '另一篇']])
-  const versions = new Map(), storage = new Map()
-  function editor(id) {
-    const sandbox = {
-      crypto, AbortSignal, setTimeout, clearTimeout,
-      window: {__ModuleLoader__: {load: plugin => plugin.factory(() => ({}))}},
-      localStorage: {get length(){return storage.size},key:i=>[...storage.keys()][i],getItem: k => storage.get(k) ?? null,
-        setItem: (k,v) => storage.set(k,v), removeItem: k => storage.delete(k)},
-      async fetch(url, {body}) {
-        const {action,path,text,version} = JSON.parse(body)
-        let rev = versions.get(path) ?? 1
-        if (action === 'save' && (id === 'offline' || version !== String(rev))) throw Error('save failed')
-        if (action === 'create' && files.has(path)) throw Error('duplicate')
-        if (action === 'save' || action === 'create') {
-          files.set(path,text)
-          versions.set(path,++rev)
-        } else if (action !== 'read' || !files.has(path)) throw Error('unexpected request')
-        return {ok:true,json:async () => ({text:files.get(path),version:String(rev),workspaceId:'/test'})}
-      }
+const root = dirname(fileURLToPath(import.meta.url))
+const read = path => readFileSync(join(root, path), 'utf8')
+const pkg = JSON.parse(read('package.json'))
+
+test('package.json 声明可发布的入口、运行时与文件白名单', () => {
+  assert.equal(pkg.name, 'dsh-writing')
+  assert.match(pkg.version, /^\d+\.\d+\.\d+$/)
+  assert.equal(pkg.type, 'module')
+  assert.equal(pkg.license, 'MIT')
+  assert.ok(pkg.engines?.node && pkg.engines?.dsh)
+  assert.equal(pkg.exports['.'], './index.mjs')
+  assert.equal(pkg.exports['./client'], './bundle.js')
+  assert.equal(pkg.dsh?.bundle?.patch, './cordis.patch.yml')
+  assert.equal(pkg.dsh?.client?.platform, 'web')
+
+  const shipped = new Set(pkg.files)
+  for (const required of [
+    'icons/icon.png', 'index.mjs', 'native.mjs', 'files.mjs', 'client.js', 'bundle.js',
+    'cordis.patch.yml', 'markdown/build.mjs', 'markdown/editor.mjs', 'markdown/layout.mjs',
+    'markdown/package.json', 'markdown/package-lock.json', 'README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md',
+  ]) assert.ok(shipped.has(required), required)
+  for (const file of pkg.files) assert.ok(existsSync(join(root, file)), '白名单文件不存在: ' + file)
+  assert.ok(!pkg.files.some(file => file.startsWith('tests/') || /\.test\.mjs$/.test(file) || file.includes('node_modules')))
+})
+
+test('服务端入口引用的本地模块都在发布白名单内，补丁指向本插件', () => {
+  const shipped = new Set(pkg.files)
+  const seen = new Set()
+  const visit = file => {
+    if (seen.has(file)) return
+    seen.add(file)
+    assert.ok(shipped.has(file), '运行时模块未列入发布文件: ' + file)
+    const source = read(file)
+    for (const [, specifier] of source.matchAll(/(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g)) {
+      if (!specifier.startsWith('./') && !specifier.startsWith('../')) continue
+      const target = join(dirname(file), specifier).replaceAll('\\', '/')
+      visit(target)
     }
-    vm.runInNewContext(source.replace('const editors=new Map()',
-      'const editors=new Map();globalThis.makeEditor=editor'), sandbox)
-    return sandbox.makeEditor(id)
   }
-  return {editor,files,storage}
-}
+  visit('index.mjs')
+  assert.ok(seen.has('index.mjs') && seen.has('native.mjs') && seen.has('files.mjs'))
 
-test('另存后重开原件再切稿，原件保持不变', async () => {
-  const {editor,files} = workspace(), a = editor('a')
-  assert.ok(await a.open('read','A.txt'))
-  a.manual('副本')
-  assert.ok(await a.open('copy','copy.txt'))
-  assert.equal(files.get('copy.txt'),'副本')
-  assert.equal(files.get('A.txt'),'原文')
-  assert.ok(await a.open('read','A.txt'))
-  assert.ok(await a.open('read','B.txt'))
-  assert.equal(files.get('A.txt'),'原文')
+  const patch = read('cordis.patch.yml')
+  assert.match(patch, /id:\s*ka-writing/)
+  assert.match(patch, new RegExp('name:\\s*' + pkg.name + '\\b'))
 })
 
-test('乙成功保存后甲仍有可恢复的暂存', async () => {
-  const {editor,storage,files} = workspace(), a = editor('offline'), b = editor('b')
-  for (const m of [a,b]) assert.ok(await m.open('read','A.txt'))
-  a.manual('甲稿')
-  assert.equal(await a.save(),false)
-  const retained = () => [...storage.values()].some(value => value.includes('甲稿'))
-  assert.ok(retained())
-  b.manual('乙稿')
-  assert.ok(await b.save())
-  assert.equal(files.get('A.txt'),'乙稿')
-  assert.ok(retained())
+test('bundle.js 内嵌的 client.js 与源码一致，编辑器构建留有第三方许可声明', () => {
+  const client = read('client.js')
+  const bundle = read('bundle.js')
+  assert.ok(bundle.startsWith('/*!\n'), 'bundle 应保留许可声明头')
+  const marker = 'factory(require) {'
+  const at = client.indexOf(marker)
+  assert.ok(at > 0)
+  const tail = client.slice(at + marker.length)
+  assert.ok(bundle.endsWith(tail), 'bundle.js 与 client.js 不一致：请重新运行构建并提交产物')
+  assert.ok(bundle.length > client.length + 100000, 'bundle 应内嵌构建后的 Markdown 编辑器')
+  assert.ok(!bundle.includes('require("@codemirror")'), '编辑器已打包，不应在运行时按模块名加载 CodeMirror')
+  for (const name of ['@codemirror/view', '@codemirror/state', '@codemirror/commands', '@lezer/markdown', '@marijn/find-cluster-break'])
+    assert.ok(bundle.includes(name), '缺少许可声明: ' + name)
+  assert.match(bundle.slice(0, bundle.indexOf('\n*/')), /MIT License/)
+  const notices = read('THIRD-PARTY-NOTICES.md')
+  assert.match(notices, /CodeMirror|Lezer|MIT/i)
 })
 
-test('唯一匹配也拒绝第零处', async () => {
-  const a = workspace().editor('a')
-  assert.ok(await a.open('read','A.txt'))
-  assert.equal((await a.run({action:'find',query:'原文',occurrence:0})).success,false)
-})
-
-test('长稿逐页返回完整 Unicode 字符', async () => {
-  const text = '甲'.repeat(2999) + '🌙尾'
-  const a = workspace(text).editor('a')
-  assert.ok(await a.open('read','A.txt'))
-  const first = await a.run({action:'read'})
-  const last = await a.run({action:'read',offset:first.next})
-  assert.equal(first.text + last.text,text)
-  assert.ok(first.text.isWellFormed() && last.text.isWellFormed())
+test('测试、文档与本地配置不进入 npm pack 白名单，发布只依赖运行所需文件', () => {
+  for (const file of ['tests/scenarios', 'tests/helpers', 'docs', 'client.test.mjs', 'index.test.mjs', 'RELEASING.md']) {
+    assert.ok(!pkg.files.includes(file), file)
+  }
+  assert.deepEqual([...pkg.files].sort(), [
+    'LICENSE', 'README.md', 'THIRD-PARTY-NOTICES.md', 'bundle.js', 'client.js', 'cordis.patch.yml',
+    'files.mjs', 'icons/icon.png', 'index.mjs', 'markdown/build.mjs', 'markdown/editor.mjs',
+    'markdown/layout.mjs', 'markdown/package-lock.json', 'markdown/package.json', 'native.mjs',
+  ].sort())
 })

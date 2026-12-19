@@ -1,0 +1,61 @@
+id: writing-W05-W07-insert-delete-undo-redo
+title: 纯文本稿的后插、删除、撤销与重做与磁盘一致
+plugins: [writing]
+covers: [W02, W05, W07]
+steps:
+  - say: 新建纯文本稿 短稿.txt，正文是“开头结尾”，在右侧展开。
+    script:
+      - {tool: writing_editor, args: {action: create, path: 短稿.txt, text: 开头结尾}}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: create, path: 短稿.txt}, result_contains: ['"success":true', '"characters":4']}
+      ui:
+        - {role: textbox, name: 写作正文, value: 开头结尾}
+      files:
+        短稿.txt: {equals: 开头结尾}
+  - say: 在“结尾”后面补上“，补一句。”，接着把“结尾”删掉。
+    script:
+      - {tool: writing_editor, args: {action: replace, query: 结尾, mode: after, text: ，补一句。}}
+      - {tool: writing_editor, args: {action: replace, query: 结尾, text: ""}}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: replace, query: 结尾, mode: after}, result_contains: ['"success":true']}
+        - {name: writing_editor, args: {action: replace, query: 结尾}, result_contains: ['"success":true']}
+      ui:
+        - {role: textbox, name: 写作正文, value: "开头，补一句。"}
+      files:
+        短稿.txt: {equals: "开头，补一句。"}
+  - say: 连续撤销两次，回到最早的稿子。
+    script:
+      - {tool: writing_editor, args: {action: undo}}
+      - {tool: writing_editor, args: {action: undo}}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: undo}, result_contains: ['"success":true']}
+        - {name: writing_editor, args: {action: undo}, result_contains: ['"success":true', '"canUndo":false', '"canRedo":true']}
+      ui:
+        - {role: textbox, name: 写作正文, value: 开头结尾}
+      files:
+        短稿.txt: {equals: 开头结尾}
+  - say: 再连续重做两次，回到删除后的稿子。
+    script:
+      - {tool: writing_editor, args: {action: redo}}
+      - {tool: writing_editor, args: {action: redo}}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: redo}, result_contains: ['"success":true']}
+        - {name: writing_editor, args: {action: redo}, result_contains: ['"success":true', '"canRedo":false', '"canUndo":true']}
+      ui:
+        - {role: textbox, name: 写作正文, value: "开头，补一句。"}
+      files:
+        短稿.txt: {equals: "开头，补一句。"}
+  - say: 收起短稿，文件保留。
+    script:
+      - {tool: writing_editor, args: {action: close}}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: close}, result_contains: ['"success":true', '"closed":true']}
+      ui:
+        - {role: textbox, name: 写作正文, state: hidden}
+      files:
+        短稿.txt: {equals: "开头，补一句。"}

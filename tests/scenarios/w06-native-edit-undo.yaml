@@ -1,0 +1,54 @@
+id: writing-W06-native-edit-undo
+title: Harness 原生文件工具修改当前稿后同步可见正文，并可撤销重做
+plugins: [writing]
+covers: [W06, W07]
+steps:
+  - say: 新建 协作.md，正文三行“开头”“旧定义”“结尾”，展开给我。
+    script:
+      - {tool: writing_editor, args: {action: create, path: 协作.md, text: "开头\n旧定义\n结尾"}}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: create, path: 协作.md}, result_contains: ['"success":true']}
+      ui:
+        - {role: textbox, name: 写作正文, contains: 旧定义}
+      files:
+        协作.md: {equals: "开头\n旧定义\n结尾"}
+  - say: 先读一下当前稿，确认正文。
+    script:
+      - {tool: read, args: {file_path: 协作.md}}
+    expect:
+      tools:
+        - {name: read, args: {file_path: 协作.md}, result_contains: [旧定义]}
+      ui:
+        - {role: textbox, name: 写作正文, contains: 旧定义}
+      unchanged: [协作.md]
+  - say: 用原生编辑把“旧定义”改成“新定义”。
+    script:
+      - {tool: edit, args: {file_path: 协作.md, old_string: 旧定义, new_string: 新定义}}
+    expect:
+      tools:
+        - {name: edit, args: {file_path: 协作.md, old_string: 旧定义, new_string: 新定义}}
+      ui:
+        - {role: textbox, name: 写作正文, contains: 新定义}
+      files:
+        协作.md: {equals: "开头\n新定义\n结尾"}
+  - say: 撤销刚才的修改。
+    script:
+      - {tool: writing_editor, args: {action: undo}}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: undo}, result_contains: ['"success":true']}
+      ui:
+        - {role: textbox, name: 写作正文, contains: 旧定义}
+      files:
+        协作.md: {equals: "开头\n旧定义\n结尾"}
+  - say: 重做刚才的修改。
+    script:
+      - {tool: writing_editor, args: {action: redo}}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: redo}, result_contains: ['"success":true']}
+      ui:
+        - {role: textbox, name: 写作正文, contains: 新定义}
+      files:
+        协作.md: {equals: "开头\n新定义\n结尾"}

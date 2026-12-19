@@ -1,0 +1,70 @@
+id: writing-W01-W03-create-reveal-replace-undo-close
+title: 对话起草、按段定位、局部替换、撤销重做与收起
+plugins: [writing]
+covers: [W01, W02, W03, W05, W07, W08, W10]
+steps:
+  - say: 新建一篇 老街.md，写三段短文，每段一句话，保存后在旁边展开给我。
+    script:
+      - tool: writing_editor
+        args: {action: create, path: 老街.md, text: "雨后的老街很安静。\n\n桥边有人在等渡船。\n\n晚饭的香味飘出巷口。"}
+    expect:
+      system_counts: {"写作协作": 1, "你是「一起探索」的智能伙伴": 0}
+      tools:
+        - name: writing_editor
+          args: {action: create, path: 老街.md}
+          result_contains: ['"success":true', '"path":"老街.md"', '"saved":true', '"characters":']
+      ui:
+        - {role: textbox, name: 写作正文, contains: 雨后的老街很安静。}
+      files:
+        老街.md: {equals: "雨后的老街很安静。\n\n桥边有人在等渡船。\n\n晚饭的香味飘出巷口。"}
+  - say: 把第二段定位给我看看，只展示，不修改。
+    script:
+      - {tool: writing_editor, args: {action: reveal, paragraph: 2}}
+    expect:
+      tools:
+        - name: writing_editor
+          args: {action: reveal, paragraph: 2}
+          result_contains: ['"success":true', '"startLine":3', '"endLine":3', '桥边有人在等渡船。']
+      ui:
+        - {role: textbox, name: 写作正文, contains: 桥边有人在等渡船。}
+      unchanged: [老街.md]
+  - say: 把第二段改成“桥边的灯亮了，行人收起伞慢慢回家。”，其他段落不变。
+    script:
+      - {tool: writing_editor, args: {action: replace, query: 桥边有人在等渡船。, text: 桥边的灯亮了，行人收起伞慢慢回家。}}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: replace, query: 桥边有人在等渡船。}}
+      ui:
+        - {role: textbox, name: 写作正文, contains: 桥边的灯亮了，行人收起伞慢慢回家。}
+      files:
+        老街.md: {contains: [雨后的老街很安静。, 桥边的灯亮了，行人收起伞慢慢回家。, 晚饭的香味飘出巷口。], absent: [桥边有人在等渡船。]}
+  - say: 撤销刚才的修改。
+    script:
+      - {tool: writing_editor, args: {action: undo}}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: undo}, result_contains: ['"success":true', '"canRedo":true']}
+      ui:
+        - {role: textbox, name: 写作正文, contains: 桥边有人在等渡船。}
+      files:
+        老街.md: {equals: "雨后的老街很安静。\n\n桥边有人在等渡船。\n\n晚饭的香味飘出巷口。"}
+  - say: 再重做一次。
+    script:
+      - {tool: writing_editor, args: {action: redo}}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: redo}, result_contains: ['"success":true', '"canUndo":true']}
+      ui:
+        - {role: textbox, name: 写作正文, contains: 桥边的灯亮了，行人收起伞慢慢回家。}
+      files:
+        老街.md: {contains: [桥边的灯亮了，行人收起伞慢慢回家。], absent: [桥边有人在等渡船。]}
+  - say: 保存好，收起文稿。
+    script:
+      - {tool: writing_editor, args: {action: close}}
+    expect:
+      tools:
+        - {name: writing_editor, args: {action: close}, result_contains: ['"success":true', '"closed":true', '"saved":true']}
+      ui:
+        - {role: textbox, name: 写作正文, state: hidden}
+      files:
+        老街.md: {contains: [桥边的灯亮了，行人收起伞慢慢回家。], absent: [桥边有人在等渡船。]}
