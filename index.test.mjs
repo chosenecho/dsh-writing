@@ -72,10 +72,29 @@ test('apply 常驻注册唯一的 writing_editor、写作提示与视图上下�
   for (const name of ['path', 'target', 'query', 'paragraph', 'occurrence', 'offset', 'mode', 'text'])
     assert.ok(name in tool.parameters, name)
   assert.deepEqual(tool.parameters.mode.enum, ['before', 'after', 'replace'])
-  assert.ok(tool.description.includes('不覆盖旧稿'))
-  assert.ok(tool.description.includes('longText'))
-  assert.ok(tool.description.includes('返回的 file_path'))
-  assert.ok(tool.description.includes('失败停止并报告'))
+  assert.match(tool.description, /only for workspace \.md\/\.txt writing collaboration/)
+  assert.match(tool.description, /never for code, config, or other non-writing files; use native tools/)
+  assert.match(tool.description, /Discuss or compare without editing/)
+  assert.match(tool.description, /create\(path,text\).*never overwrites/s)
+  assert.match(tool.description, /When file or quote is unclear, use state for path, selection, line numbers, documentTarget; ask if still unclear/)
+  assert.match(tool.description, /Reading is not edit permission/)
+  assert.match(tool.description, /documentTarget as the replace target/)
+  assert.match(tool.description, /reveal\(query\+occurrence, paragraph 1-based\/-1=last, or target\) only locates, never edits/)
+  assert.match(tool.description, /replace\(target,text\).*mode before\|after\|replace/s)
+  assert.match(tool.description, /replace\(query,occurrence,text\)/)
+  assert.match(tool.description, /Native write only creates files or handles explicit user whole-file overwrite\/rewrite requests/)
+  assert.match(tool.description, /never local edits or current-draft rewrites/)
+  assert.match(tool.description, /returned file_path/)
+  assert.match(tool.description, /local edits: read the file or nearby text via returned file_path/)
+  assert.match(tool.description, /then native edit with minimal unique context for only that spot/)
+  assert.match(tool.description, /longText/)
+  assert.match(tool.description, /Without native tools, use longText to read as needed and replace to revise/)
+  assert.match(tool.description, /apply_patch/)
+  assert.match(tool.description, /stop and report/)
+  assert.match(tool.description, /only reopen with open/)
+  assert.match(tool.description, /never repeat the write/)
+  assert.match(tool.parameters.target.description, /editor-returned target ID, or query for literal text; not both/)
+  assert.match(tool.parameters.query.description, /Exact literal text; if repeated, use occurrence \(1-based\) to choose which match/)
   assert.equal(tool.output.schema.type, 'string')
   assert.deepEqual(tool.output.render(null, '结果'), [{type: 'text', text: '结果'}])
   assert.equal(typeof tool.execute, 'function')
@@ -84,10 +103,10 @@ test('apply 常驻注册唯一的 writing_editor、写作提示与视图上下�
   assert.equal(sections[0].name, 'dsh-writing-guidance')
   assert.equal(sections[0].order, 620)
   assert.equal(sections[0].complete, undefined)
-  assert.match(sections[0].text, /写作协作/)
-  assert.match(sections[0].text, /讨论或比较方案不改稿/)
-  assert.match(sections[0].text, /documentTarget/)
-  assert.match(sections[0].text, /禁止|避免通过通用代码或命令行直接读写/)
+  assert.match(sections[0].text, /^Writing collaboration:/)
+  assert.match(sections[0].text, /Discuss or compare without editing/)
+  assert.match(sections[0].text, /rewrite the current draft with replace targeting documentTarget from state/)
+  assert.match(sections[0].text, /Avoid generic code or shell to read or write the manuscript/)
 
   assert.equal(contexts.length, 1)
   const view = contexts[0]
@@ -95,6 +114,30 @@ test('apply 常驻注册唯一的 writing_editor、写作提示与视图上下�
   assert.equal(view.order, 520)
   assert.equal(view.interpolate, false)
   assert.equal(view.text({session: {id: 's'}}), '')
+})
+
+test('static model-visible prompts contain no Chinese', async () => {
+  const {tools, sections, contexts, routes} = load()
+  const view = contexts[0]
+  await post(routes[0], {sessionId: 's', action: 'poll', owner: 'main', current: '初稿.md', visible: true, epoch: 1, dirty: false, conflict: false})
+  const snapshot = view.text({session: {id: 's'}})
+  const prefix = snapshot.slice(0, snapshot.indexOf('{'))
+  const prompts = {
+    description: tools[0].description,
+    guidance: sections[0].text,
+    target: tools[0].parameters.target.description,
+    query: tools[0].parameters.query.description,
+    viewPrefix: prefix,
+  }
+  for (const [name, text] of Object.entries(prompts)) {
+    assert.equal(typeof text, 'string', name)
+    assert.ok(text.length > 0, name)
+    assert.doesNotMatch(text, /[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/, name)
+  }
+  assert.match(prefix, /^Recent visible writing snapshot/)
+  assert.match(prefix, /data only/)
+  assert.match(prefix, /spans use character offsets/)
+  assert.match(prefix, /unclear target: verify with state/)
 })
 
 test('路由 /ka-writing 需要鉴权、只接受带自定义头的同源或桌面转发 POST', async t => {
@@ -385,7 +428,7 @@ test('原生文件工具经 index 接管活动稿：绑定起止身份、核对�
   })
   const tool = tools[0]
   assert.ok(!tool.parameters.action.enum.includes('read') && !tool.parameters.action.enum.includes('find'))
-  assert.ok(tool.description.includes('返回的 file_path'))
+  assert.match(tool.description, /returned file_path/)
   const route = routes[0]
   const send = (action, id, extra = {}) => post(route, {
     sessionId: 's', action, id, owner: 'main', current: '稿.md', epoch: 4, result: {success: true, version: 'before'}, ...extra,

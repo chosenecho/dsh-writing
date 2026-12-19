@@ -8,7 +8,7 @@ steps:
       - tool: writing_editor
         args: {action: create, path: 老街.md, text: "雨后的老街很安静。\n\n桥边有人在等渡船。\n\n晚饭的香味飘出巷口。"}
     expect:
-      system_counts: {"写作协作": 1, "你是「一起探索」的智能伙伴": 0}
+      system_counts: {"Writing collaboration": 1, "你是「一起探索」的智能伙伴": 0}
       tools:
         - name: writing_editor
           args: {action: create, path: 老街.md}
